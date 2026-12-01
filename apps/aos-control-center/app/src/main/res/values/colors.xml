@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="aos_bg">#0F1418</color>
+    <color name="aos_surface">#161D23</color>
+    <color name="aos_text">#E8EDF2</color>
+    <color name="aos_muted">#93A1AE</color>
+    <color name="aos_accent">#3DDC84</color>
+    <color name="aos_divider">#26313A</color>
+</resources>
