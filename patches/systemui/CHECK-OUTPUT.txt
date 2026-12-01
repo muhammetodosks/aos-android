@@ -1,0 +1,94 @@
+AOS SystemUI patch set - verification output
+Generated: 2026-12-01T20:33:07Z
+Host: Linux 7.0.0-44-generic x86_64, 4 threads, 7 GiB RAM
+
+NOTE: these patches were NOT compiled. AOSP/LineageOS cannot be built on this
+host (docs/CONSTRAINTS.md). This file only records structural + apply checks.
+
+======================================================================
+1) python3 scripts/check-patches.py
+======================================================================
+[ OK ] /home/mami/.local/share/opencode/worktree/786925/ensemble-steady-orbit-aos-team#ng07uo-systemui-eng/patches/systemui/0001-systemui-aos-tile-and-metrics-provider.patch
+       target='lineage-20.0  (Android 13 QPR3, LineageOS 20)' apply-from='$ANDROID_BUILD_TOP/frameworks/base'
+       files=7 hunks=10 added=707 removed=3 context=38
+       - new     packages/SystemUI/res/drawable/ic_qs_aos_control.xml (+32/-0, 1 hunk(s))
+       - new     packages/SystemUI/res/values/aos_strings.xml (+25/-0, 1 hunk(s))
+       - mod     packages/SystemUI/res/values/config.xml (+2/-2, 2 hunk(s))
+       - new     packages/SystemUI/src/com/android/systemui/aos/AosMetricsProvider.java (+320/-0, 1 hunk(s))
+       - new     packages/SystemUI/src/com/android/systemui/aos/AosSettings.java (+115/-0, 1 hunk(s))
+       - mod     packages/SystemUI/src/com/android/systemui/qs/tileimpl/QSFactoryImpl.java (+11/-1, 3 hunk(s))
+       - new     packages/SystemUI/src/com/android/systemui/qs/tiles/AosTile.java (+202/-0, 1 hunk(s))
+[ OK ] /home/mami/.local/share/opencode/worktree/786925/ensemble-steady-orbit-aos-team#ng07uo-systemui-eng/patches/systemui/0002-systemui-status-bar-metrics-indicator.patch
+       target='lineage-20.0  (Android 13 QPR3, LineageOS 20)' apply-from='$ANDROID_BUILD_TOP/frameworks/base'
+       files=5 hunks=9 added=217 removed=0 context=40
+       - mod     packages/SystemUI/res/layout/status_bar.xml (+16/-0, 1 hunk(s))
+       - new     packages/SystemUI/res/values/aos_dimens.xml (+22/-0, 1 hunk(s))
+       - mod     packages/SystemUI/res/values/aos_strings.xml (+5/-0, 1 hunk(s))
+       - new     packages/SystemUI/src/com/android/systemui/aos/AosStatusMetricsController.java (+162/-0, 1 hunk(s))
+       - mod     packages/SystemUI/src/com/android/systemui/statusbar/phone/fragment/CollapsedStatusBarFragment.java (+12/-0, 5 hunk(s))
+[ OK ] /home/mami/.local/share/opencode/worktree/786925/ensemble-steady-orbit-aos-team#ng07uo-systemui-eng/patches/systemui/0003-systemui-keyguard-clock-format.patch
+       target='lineage-20.0  (Android 13 QPR3, LineageOS 20)' apply-from='$ANDROID_BUILD_TOP/frameworks/base'
+       files=2 hunks=8 added=92 removed=4 context=54
+       - mod     packages/SystemUI/customization/src/com/android/systemui/shared/clocks/AnimatableClockView.kt (+29/-4, 4 hunk(s))
+       - mod     packages/SystemUI/src/com/android/keyguard/KeyguardClockSwitch.java (+63/-0, 4 hunk(s))
+
+checked 3 patch file(s): 3 ok, 0 failed
+totals: files=14 hunks=27 added=1016 removed=7
+RESULT: PASS (structural diff check only; run `git apply --check` and a real build in CI)
+
+======================================================================
+2) scripts/apply-systemui.sh against a pristine lineage-20.0 file set
+   (dry-run -> apply -> compare -> reverse -> compare)
+======================================================================
+== dry-run (scratch overlay, forward)
+AOS SystemUI patches
+  tree       : /tmp/opencode/vf
+  patch dir  : /home/mami/.local/share/opencode/worktree/786925/ensemble-steady-orbit-aos-team#ng07uo-systemui-eng/patches/systemui
+  mode       : dry-run
+  patches    : 3
+
+  [ok]   0001-systemui-aos-tile-and-metrics-provider.patch (dry-run, scratch overlay)
+  [ok]   0002-systemui-status-bar-metrics-indicator.patch (dry-run, scratch overlay)
+  [ok]   0003-systemui-keyguard-clock-format.patch (dry-run, scratch overlay)
+
+RESULT: OK - all patches would apply. Nothing was modified.
+
+== apply forward
+AOS SystemUI patches
+  tree       : /tmp/opencode/vf
+  patch dir  : /home/mami/.local/share/opencode/worktree/786925/ensemble-steady-orbit-aos-team#ng07uo-systemui-eng/patches/systemui
+  mode       : apply
+  patches    : 3
+
+  [ok]   0001-systemui-aos-tile-and-metrics-provider.patch
+  [ok]   0002-systemui-status-bar-metrics-indicator.patch
+  [ok]   0003-systemui-keyguard-clock-format.patch
+
+RESULT: OK - patches applied (or reverted).
+Nothing has been compiled. Build SystemUI in CI, then verify on device/emulator:
+  adb shell settings put system aos_lock_clock_format 24h
+  adb shell settings put system aos_status_metrics 1
+  adb shell cmd statusbar expand-settings   # tile: AOS Control
+
+== diff applied tree vs reference tree
+IDENTICAL
+
+== reverse
+AOS SystemUI patches
+  tree       : /tmp/opencode/vf
+  patch dir  : /home/mami/.local/share/opencode/worktree/786925/ensemble-steady-orbit-aos-team#ng07uo-systemui-eng/patches/systemui
+  mode       : apply (reverse)
+  patches    : 3
+
+  [ok]   0003-systemui-keyguard-clock-format.patch (reverted)
+  [ok]   0002-systemui-status-bar-metrics-indicator.patch (reverted)
+  [ok]   0001-systemui-aos-tile-and-metrics-provider.patch (reverted)
+
+RESULT: OK - patches applied (or reverted).
+Nothing has been compiled. Build SystemUI in CI, then verify on device/emulator:
+  adb shell settings put system aos_lock_clock_format 24h
+  adb shell settings put system aos_status_metrics 1
+  adb shell cmd statusbar expand-settings   # tile: AOS Control
+
+== diff reverted tree vs pristine
+PRISTINE

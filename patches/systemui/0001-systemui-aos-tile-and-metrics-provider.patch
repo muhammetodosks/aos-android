@@ -1,0 +1,809 @@
+# =============================================================================
+# AOS SystemUI patch 0001/3 - AosTile QS tile + AosMetricsProvider
+# Target branch : lineage-20.0  (Android 13 QPR3, LineageOS 20)
+# Base          : frameworks/base @ lineage-20.0
+# Apply from    : $ANDROID_BUILD_TOP/frameworks/base
+#                 git apply -p1 < 0001-systemui-aos-tile-and-metrics-provider.patch
+# Dependencies  : none
+# Touches       : 7 files (see below)
+# Build status  : NOT COMPILED. Source-only patch; built in CI (README.md).
+#
+# Notes:
+#   New AOS Control quick settings tile (Quicksilver style): shows the CPU governor
+#   and zRAM usage, opens the AOS Control Center, refreshes every 5s while visible.
+#   Registers the tile in QSFactoryImpl through an injected Provider<AosTile> and
+#   adds it to quick_settings_tiles_default / quick_settings_tiles_stock.
+#   Does NOT change Android.bp: Soong globs packages/SystemUI/src/**/*.java.
+# =============================================================================
+
+diff --git a/packages/SystemUI/res/drawable/ic_qs_aos_control.xml b/packages/SystemUI/res/drawable/ic_qs_aos_control.xml
+new file mode 100644
+index 0000000..e45c894
+--- /dev/null
++++ b/packages/SystemUI/res/drawable/ic_qs_aos_control.xml
+@@ -0,0 +1,32 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!--
++     Copyright (C) 2025 The AOS Project
++
++     Licensed under the Apache License, Version 2.0 (the "License");
++     you may not use this file except in compliance with the License.
++     You may obtain a copy of the License at
++
++          http://www.apache.org/licenses/LICENSE-2.0
++
++     Unless required by applicable law or agreed to in writing, software
++     distributed under the License is distributed on an "AS IS" BASIS,
++     WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++     See the License for the specific language governing permissions and
++     limitations under the License.
++-->
++<!-- AOS Control tile icon: an open gauge ring with a needle. Tinted by the QS icon pipeline.
++     fillType=evenOdd keeps the inner circle transparent so this reads as a ring, not a disc. -->
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="48dp"
++    android:height="48dp"
++    android:viewportWidth="24"
++    android:viewportHeight="24">
++
++    <path
++        android:fillColor="#FFFFFFFF"
++        android:fillType="evenOdd"
++        android:pathData="M12,2C6.48,2 2,6.48 2,12s4.48,10 10,10 10,-4.48 10,-10S17.52,2 12,2zM12,4c4.41,0 8,3.59 8,8s-3.59,8 -8,8 -8,-3.59 -8,-8 3.59,-8 8,-8z" />
++    <path
++        android:fillColor="#FFFFFFFF"
++        android:pathData="M11,7h2v6.2l3.4,2.3 -1.1,1.6 -4.3,-2.9z" />
++</vector>
+diff --git a/packages/SystemUI/res/values/aos_strings.xml b/packages/SystemUI/res/values/aos_strings.xml
+new file mode 100644
+index 0000000..dfe3c1b
+--- /dev/null
++++ b/packages/SystemUI/res/values/aos_strings.xml
+@@ -0,0 +1,25 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!--
++     Copyright (C) 2025 The AOS Project
++
++     Licensed under the Apache License, Version 2.0 (the "License")
++     you may not use this file except in compliance with the License.
++     You may obtain a copy of the License at
++
++          http://www.apache.org/licenses/LICENSE-2.0
++
++     Unless required by applicable law or agreed to in writing, software
++     distributed under the License is distributed on an "AS IS" BASIS,
++     WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++     See the License for the specific language governing permissions and
++     limitations under the License.
++-->
++
++<!-- AOS-specific strings. Kept in a separate file so the SystemUI patches do not create
++     conflicts in res/values/strings.xml. -->
++<resources>
++    <!-- Quick settings tile -->
++    <string name="aos_qs_tile_label">AOS Control</string>
++    <string name="aos_qs_tile_unknown">n/a</string>
++    <string name="aos_qs_tile_app_missing">AOS Control Center is not installed</string>
++</resources>
+diff --git a/packages/SystemUI/res/values/config.xml b/packages/SystemUI/res/values/config.xml
+index 6eba723..92362e2 100644
+--- a/packages/SystemUI/res/values/config.xml
++++ b/packages/SystemUI/res/values/config.xml
+@@ -68,7 +68,7 @@
+ 
+     <!-- The default tiles to display in QuickSettings -->
+     <string name="quick_settings_tiles_default" translatable="false">
+-        internet,bt,flashlight,dnd,alarm,airplane,controls,wallet,rotation,battery,cast,screenrecord,mictoggle,cameratoggle
++        aos_control,internet,bt,flashlight,dnd,alarm,airplane,controls,wallet,rotation,battery,cast,screenrecord,mictoggle,cameratoggle
+     </string>
+ 
+     <!-- The class path of the Safety Quick Settings Tile -->
+@@ -81,7 +81,7 @@
+ 
+     <!-- Tiles native to System UI. Order should match "quick_settings_tiles_default" -->
+     <string name="quick_settings_tiles_stock" translatable="false">
+-        internet,wifi,cell,bt,flashlight,dnd,alarm,airplane,nfc,controls,wallet,rotation,battery,cast,screenrecord,mictoggle,cameratoggle,location,hotspot,inversion,saver,dark,work,night,reverse,reduce_brightness,qr_code_scanner,onehanded,color_correction,dream,font_scaling,ambient_display,aod,caffeine,heads_up,reading_mode,sync,powershare,profiles,usb_tether,vpn
++        aos_control,internet,wifi,cell,bt,flashlight,dnd,alarm,airplane,nfc,controls,wallet,rotation,battery,cast,screenrecord,mictoggle,cameratoggle,location,hotspot,inversion,saver,dark,work,night,reverse,reduce_brightness,qr_code_scanner,onehanded,color_correction,dream,font_scaling,ambient_display,aod,caffeine,heads_up,reading_mode,sync,powershare,profiles,usb_tether,vpn
+     </string>
+ 
+     <!-- The tiles to display in QuickSettings -->
+diff --git a/packages/SystemUI/src/com/android/systemui/aos/AosMetricsProvider.java b/packages/SystemUI/src/com/android/systemui/aos/AosMetricsProvider.java
+new file mode 100644
+index 0000000..d34f60b
+--- /dev/null
++++ b/packages/SystemUI/src/com/android/systemui/aos/AosMetricsProvider.java
+@@ -0,0 +1,320 @@
++/*
++ * Copyright (C) 2025 The AOS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package com.android.systemui.aos;
++
++import android.util.Log;
++
++import java.io.BufferedReader;
++import java.io.File;
++import java.io.FileInputStream;
++import java.io.IOException;
++import java.io.InputStreamReader;
++import java.nio.charset.StandardCharsets;
++import java.util.Locale;
++
++/**
++ * Reads the small set of AOS system metrics that SystemUI is allowed to expose.
++ *
++ * <p>Data sources are plain kernel interfaces (no binder, no native daemon required):
++ * <ul>
++ *   <li>CPU governor / frequency: {@code /sys/devices/system/cpu/cpu0/cpufreq/}</li>
++ *   <li>zRAM: {@code /sys/block/zram0/mm_stat} (kernel 4.19+ layout) with
++ *       {@code mem_used_total} / {@code disksize} as fallback</li>
++ *   <li>RAM pressure: {@code /proc/meminfo} ({@code MemTotal}, {@code MemAvailable})</li>
++ *   <li>CPU temperature: {@code /sys/class/thermal/thermal_zone*}</li>
++ * </ul>
++ *
++ * <p>Every read is best-effort. On devices (or SELinux policies) where a node is not readable the
++ * corresponding value is reported as unavailable instead of throwing, so SystemUI degrades to
++ * "n/a" rather than crashing. When the {@code aosd} daemon and its {@code IAosService} binder
++ * interface are available these reads can be replaced by binder calls without changing the
++ * consumers (the snapshot type is the stable seam).
++ *
++ * <p>All methods are safe to call from a background thread. They perform blocking file I/O and
++ * must not be called on the main thread.
++ */
++public final class AosMetricsProvider {
++
++    private static final String TAG = "AosMetrics";
++
++    public static final String CPU0_CPUFREQ_PATH = "/sys/devices/system/cpu/cpu0/cpufreq";
++    public static final String GOVERNOR_PATH = CPU0_CPUFREQ_PATH + "/scaling_governor";
++    public static final String CUR_FREQ_PATH = CPU0_CPUFREQ_PATH + "/scaling_cur_freq";
++
++    public static final String ZRAM_MM_STAT_PATH = "/sys/block/zram0/mm_stat";
++    public static final String ZRAM_MEM_USED_PATH = "/sys/block/zram0/mem_used_total";
++    public static final String ZRAM_DISKSIZE_PATH = "/sys/block/zram0/disksize";
++
++    public static final String MEMINFO_PATH = "/proc/meminfo";
++    public static final String THERMAL_BASE_PATH = "/sys/class/thermal";
++
++    /** Value returned when a temperature could not be determined. */
++    public static final int UNKNOWN_TEMPERATURE = Integer.MIN_VALUE;
++
++    private boolean mLoggedUnavailable;
++
++    /** Immutable point-in-time view of the AOS metrics. */
++    public static final class Snapshot {
++        /** Governor name, or {@code null} when cpufreq is unavailable. */
++        public final String governor;
++        /** Current CPU0 frequency in kHz, or {@code -1} when unavailable. */
++        public final long cpuFreqKhz;
++        /** Bytes currently held by zRAM, or {@code -1} when unavailable. */
++        public final long zramUsedBytes;
++        /** Usable zRAM capacity in bytes, or {@code -1} when unavailable. */
++        public final long zramTotalBytes;
++        /** Used RAM percentage in [0, 100], or {@code -1} when unavailable. */
++        public final int ramPressurePercent;
++        /** CPU temperature in degrees Celsius, or {@link #UNKNOWN_TEMPERATURE}. */
++        public final int cpuTempC;
++
++        Snapshot(String governor, long cpuFreqKhz, long zramUsedBytes, long zramTotalBytes,
++                int ramPressurePercent, int cpuTempC) {
++            this.governor = governor;
++            this.cpuFreqKhz = cpuFreqKhz;
++            this.zramUsedBytes = zramUsedBytes;
++            this.zramTotalBytes = zramTotalBytes;
++            this.ramPressurePercent = ramPressurePercent;
++            this.cpuTempC = cpuTempC;
++        }
++
++        public boolean hasCpuGovernor() {
++            return governor != null && !governor.isEmpty();
++        }
++
++        public boolean hasZramMetrics() {
++            return zramUsedBytes >= 0 && zramTotalBytes > 0;
++        }
++
++        public boolean hasTemperature() {
++            return cpuTempC != UNKNOWN_TEMPERATURE;
++        }
++
++        /** True when at least one metric could be read; used to avoid showing a dead tile. */
++        public boolean isUsable() {
++            return hasCpuGovernor() || hasZramMetrics() || ramPressurePercent >= 0
++                    || hasTemperature();
++        }
++    }
++
++    /** Reads all metrics once. Blocking; call from a background thread. */
++    public Snapshot snapshot() {
++        String governor = readFirstLine(GOVERNOR_PATH);
++        long freq = parseLong(readFirstLine(CUR_FREQ_PATH), -1L);
++
++        long zramUsed = -1L;
++        long zramTotal = -1L;
++        long[] zram = readZramUsage();
++        if (zram != null) {
++            zramUsed = zram[0];
++            zramTotal = zram[1];
++        }
++
++        int ramPressure = readRamPressurePercent();
++        int temp = readCpuTemperatureC();
++
++        if (governor == null && zramTotal <= 0 && ramPressure < 0 && temp == UNKNOWN_TEMPERATURE
++                && !mLoggedUnavailable) {
++            mLoggedUnavailable = true;
++            Log.w(TAG, "No AOS metric source readable (SELinux denial or unsupported device?); "
++                    + "further failures will not be logged");
++        }
++        return new Snapshot(governor, freq, zramUsed, zramTotal, ramPressure, temp);
++    }
++
++    /**
++     * Returns {@code {usedBytes, totalBytes}} for zram0, or {@code null} when zram is not
++     * configured/readable.
++     */
++    private long[] readZramUsage() {
++        long used = -1L;
++        long total = -1L;
++
++        String mmStat = readFirstLine(ZRAM_MM_STAT_PATH);
++        if (mmStat != null) {
++            // kernel 4.19+ zram mm_stat:
++            // orig_data_size compr_data_size mem_used_total mem_limit mem_used_max ...
++            String[] fields = mmStat.trim().split("\\s+");
++            if (fields.length >= 4) {
++                used = parseLong(fields[2], -1L);
++                total = parseLong(fields[3], -1L);
++            }
++        }
++        if (used < 0) {
++            used = parseLong(readFirstLine(ZRAM_MEM_USED_PATH), -1L);
++        }
++        if (total <= 0) {
++            total = parseLong(readFirstLine(ZRAM_DISKSIZE_PATH), -1L);
++        }
++        if (used < 0 || total <= 0) {
++            return null;
++        }
++        return new long[] {used, total};
++    }
++
++    /** Returns used RAM percentage in [0, 100], or {@code -1} when meminfo is unreadable. */
++    private int readRamPressurePercent() {
++        long totalKb = -1L;
++        long availableKb = -1L;
++        File file = new File(MEMINFO_PATH);
++        try (BufferedReader reader = openReader(file)) {
++            if (reader == null) {
++                return -1;
++            }
++            String line;
++            while ((line = reader.readLine()) != null) {
++                if (line.startsWith("MemTotal:")) {
++                    totalKb = parseMeminfoKb(line);
++                } else if (line.startsWith("MemAvailable:")) {
++                    availableKb = parseMeminfoKb(line);
++                }
++                if (totalKb > 0 && availableKb >= 0) {
++                    break;
++                }
++            }
++        } catch (IOException | RuntimeException e) {
++            Log.w(TAG, "meminfo read failed: " + e);
++            return -1;
++        }
++        if (totalKb <= 0 || availableKb < 0) {
++            return -1;
++        }
++        long used = Math.max(0L, totalKb - availableKb);
++        return (int) Math.min(100L, Math.round(100.0 * used / totalKb));
++    }
++
++    /**
++     * Returns the highest temperature reported by a CPU/SoC thermal zone in degrees Celsius, or
++     * {@link #UNKNOWN_TEMPERATURE}.
++     */
++    private int readCpuTemperatureC() {
++        File base = new File(THERMAL_BASE_PATH);
++        File[] zones;
++        try {
++            zones = base.listFiles((dir, name) -> name.startsWith("thermal_zone"));
++        } catch (RuntimeException e) {
++            return UNKNOWN_TEMPERATURE;
++        }
++        if (zones == null) {
++            return UNKNOWN_TEMPERATURE;
++        }
++
++        int best = UNKNOWN_TEMPERATURE;
++        for (File zone : zones) {
++            String type = readFirstLine(new File(zone, "type").getAbsolutePath());
++            if (type == null || !isCpuThermalZone(type)) {
++                continue;
++            }
++            String raw = readFirstLine(new File(zone, "temp").getAbsolutePath());
++            int temp = toCelsius(parseLong(raw, Long.MIN_VALUE));
++            if (temp != UNKNOWN_TEMPERATURE && temp > best) {
++                best = temp;
++            }
++        }
++        return best;
++    }
++
++    private static boolean isCpuThermalZone(String type) {
++        String lower = type.toLowerCase(Locale.US);
++        return lower.contains("cpu") || lower.contains("soc") || lower.contains("tsens")
++                || lower.contains("pkg") || lower.contains("core");
++    }
++
++    /** Converts a sysfs thermal reading (usually milli-degrees) to degrees Celsius. */
++    private static int toCelsius(long raw) {
++        if (raw == Long.MIN_VALUE) {
++            return UNKNOWN_TEMPERATURE;
++        }
++        // Most drivers report milli-degrees; a few report degrees directly.
++        long celsius = Math.abs(raw) >= 1000L ? raw / 1000L : raw;
++        if (celsius < -40L || celsius > 150L) {
++            return UNKNOWN_TEMPERATURE;
++        }
++        return (int) celsius;
++    }
++
++    private static long parseMeminfoKb(String line) {
++        // "MemTotal:       16316384 kB"
++        String[] fields = line.trim().split("\\s+");
++        return fields.length >= 2 ? parseLong(fields[1], -1L) : -1L;
++    }
++
++    private static long parseLong(String value, long defValue) {
++        if (value == null) {
++            return defValue;
++        }
++        try {
++            return Long.parseLong(value.trim());
++        } catch (NumberFormatException e) {
++            return defValue;
++        }
++    }
++
++    private static String readFirstLine(String path) {
++        try (BufferedReader reader = openReader(new File(path))) {
++            if (reader == null) {
++                return null;
++            }
++            String line = reader.readLine();
++            return line == null ? null : line.trim();
++        } catch (IOException | RuntimeException e) {
++            Log.w(TAG, "read failed: " + path + ": " + e);
++            return null;
++        }
++    }
++
++    private static BufferedReader openReader(File file) {
++        try {
++            if (!file.exists() || !file.canRead()) {
++                return null;
++            }
++            return new BufferedReader(
++                    new InputStreamReader(new FileInputStream(file), StandardCharsets.UTF_8));
++        } catch (IOException | RuntimeException e) {
++            Log.w(TAG, "open failed: " + file + ": " + e);
++            return null;
++        }
++    }
++
++    /** Formats a byte count using binary units, e.g. {@code 1536M} becomes {@code 1.5G}. */
++    public static String formatBytes(long bytes) {
++        if (bytes < 0) {
++            return "n/a";
++        }
++        if (bytes >= (1L << 30)) {
++            return String.format(Locale.US, "%.1fG", bytes / (double) (1L << 30));
++        }
++        if (bytes >= (1L << 20)) {
++            return String.format(Locale.US, "%.0fM", bytes / (double) (1L << 20));
++        }
++        if (bytes >= (1L << 10)) {
++            return String.format(Locale.US, "%.0fK", bytes / (double) (1L << 10));
++        }
++        return bytes + "B";
++    }
++
++    /** Formats a frequency given in kHz, e.g. {@code 1804800} becomes {@code 1.80 GHz}. */
++    public static String formatFrequencyKhz(long khz) {
++        if (khz < 0) {
++            return "n/a";
++        }
++        if (khz >= 1000000L) {
++            return String.format(Locale.US, "%.2f GHz", khz / 1000000.0);
++        }
++        return String.format(Locale.US, "%.0f MHz", khz / 1000.0);
++    }
++}
+diff --git a/packages/SystemUI/src/com/android/systemui/aos/AosSettings.java b/packages/SystemUI/src/com/android/systemui/aos/AosSettings.java
+new file mode 100644
+index 0000000..acf96bc
+--- /dev/null
++++ b/packages/SystemUI/src/com/android/systemui/aos/AosSettings.java
+@@ -0,0 +1,115 @@
++/*
++ * Copyright (C) 2025 The AOS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package com.android.systemui.aos;
++
++import android.content.ContentResolver;
++import android.content.Context;
++import android.provider.Settings;
++
++/**
++ * AOS settings keys and accessors used by SystemUI.
++ *
++ * <p>The key strings are the canonical AOS keys. They are mirrored here (instead of being read
++ * directly from {@code android.provider.Settings.System}) so that the SystemUI patches can be
++ * applied and built independently from the framework patch that declares the public
++ * {@code Settings.System.AOS_*} constants. See {@code patches/framework/} for the framework side.
++ *
++ * <p>All values live in {@code Settings.System} (the "system" namespace), so the AOS Control
++ * Center app and {@code aosd} can write them with the {@code WRITE_SETTINGS} permission or via
++ * the AOS service, and SystemUI only ever reads them.
++ */
++public final class AosSettings {
++
++    /**
++     * Which metric the optional status bar indicator shows.
++     *
++     * <p>Type: int. One of {@link #STATUS_METRICS_OFF}, {@link #STATUS_METRICS_CPU_TEMP},
++     * {@link #STATUS_METRICS_RAM_PRESSURE}.
++     */
++    public static final String AOS_STATUS_METRICS = "aos_status_metrics";
++
++    /**
++     * Lock screen clock format override.
++     *
++     * <p>Type: string. One of {@link #LOCK_CLOCK_SYSTEM}, {@link #LOCK_CLOCK_12H},
++     * {@link #LOCK_CLOCK_24H}.
++     */
++    public static final String AOS_LOCK_CLOCK_FORMAT = "aos_lock_clock_format";
++
++    /** Status bar indicator disabled (default). */
++    public static final int STATUS_METRICS_OFF = 0;
++    /** Status bar indicator shows the CPU temperature in degrees Celsius. */
++    public static final int STATUS_METRICS_CPU_TEMP = 1;
++    /** Status bar indicator shows the used RAM percentage. */
++    public static final int STATUS_METRICS_RAM_PRESSURE = 2;
++
++    /** Lock screen clock follows the system 12/24-hour setting (default). */
++    public static final String LOCK_CLOCK_SYSTEM = "system";
++    /** Lock screen clock always uses the 12-hour pattern. */
++    public static final String LOCK_CLOCK_12H = "12h";
++    /** Lock screen clock always uses the 24-hour pattern. */
++    public static final String LOCK_CLOCK_24H = "24h";
++
++    private AosSettings() {
++    }
++
++    /** Returns the status bar metrics mode, or {@link #STATUS_METRICS_OFF} on any error. */
++    public static int getStatusMetricsMode(Context context) {
++        return getInt(context.getContentResolver(), AOS_STATUS_METRICS, STATUS_METRICS_OFF);
++    }
++
++    /** Returns the lock clock format override, or {@link #LOCK_CLOCK_SYSTEM} on any error. */
++    public static String getLockClockFormat(Context context) {
++        return getString(context.getContentResolver(), AOS_LOCK_CLOCK_FORMAT, LOCK_CLOCK_SYSTEM);
++    }
++
++    /**
++     * Resolves the AOS clock format override against the system 12/24-hour value.
++     *
++     * @param systemValue what {@link android.text.format.DateFormat#is24HourFormat(Context)}
++     *                    returned, used when no AOS override is set
++     */
++    public static boolean resolveUse24HourFormat(Context context, boolean systemValue) {
++        switch (getLockClockFormat(context)) {
++            case LOCK_CLOCK_24H:
++                return true;
++            case LOCK_CLOCK_12H:
++                return false;
++            case LOCK_CLOCK_SYSTEM:
++            default:
++                return systemValue;
++        }
++    }
++
++    private static int getInt(ContentResolver resolver, String key, int defValue) {
++        try {
++            return Settings.System.getInt(resolver, key, defValue);
++        } catch (RuntimeException e) {
++            // SettingsProvider not ready yet, or a locked-down user. Fall back to the default.
++            return defValue;
++        }
++    }
++
++    private static String getString(ContentResolver resolver, String key, String defValue) {
++        try {
++            String value = Settings.System.getString(resolver, key);
++            return value == null ? defValue : value;
++        } catch (RuntimeException e) {
++            return defValue;
++        }
++    }
++}
+diff --git a/packages/SystemUI/src/com/android/systemui/qs/tileimpl/QSFactoryImpl.java b/packages/SystemUI/src/com/android/systemui/qs/tileimpl/QSFactoryImpl.java
+index 1b1de2d..ee4460e 100644
+--- a/packages/SystemUI/src/com/android/systemui/qs/tileimpl/QSFactoryImpl.java
++++ b/packages/SystemUI/src/com/android/systemui/qs/tileimpl/QSFactoryImpl.java
+@@ -28,6 +28,7 @@ import com.android.systemui.plugins.qs.QSTile;
+ import com.android.systemui.plugins.qs.QSTileView;
+ import com.android.systemui.qs.QSHost;
+ import com.android.systemui.qs.external.CustomTile;
++import com.android.systemui.qs.tiles.AosTile;
+ import com.android.systemui.util.leak.GarbageMonitor;
+ 
+ import java.util.Map;
+@@ -56,15 +57,18 @@ public class QSFactoryImpl implements QSFactory {
+     protected final Map<String, Provider<QSTileImpl<?>>> mTileMap;
+     private final Lazy<QSHost> mQsHostLazy;
+     private final Provider<CustomTile.Builder> mCustomTileBuilderProvider;
++    private final Provider<AosTile> mAosTileProvider;
+ 
+     @Inject
+     public QSFactoryImpl(
+             Lazy<QSHost> qsHostLazy,
+             Provider<CustomTile.Builder> customTileBuilderProvider,
+-            Map<String, Provider<QSTileImpl<?>>> tileMap) {
++            Map<String, Provider<QSTileImpl<?>>> tileMap,
++            Provider<AosTile> aosTileProvider) {
+         mQsHostLazy = qsHostLazy;
+         mCustomTileBuilderProvider = customTileBuilderProvider;
+         mTileMap = tileMap;
++        mAosTileProvider = aosTileProvider;
+     }
+ 
+     /** Creates a tile with a type based on {@code tileSpec} */
+@@ -80,6 +84,12 @@ public class QSFactoryImpl implements QSFactory {
+ 
+     @Nullable
+     protected QSTileImpl createTileInternal(String tileSpec) {
++        // AOS tiles are not part of the Dagger-provided stock tile map, so they are resolved
++        // through their own provider before falling back to the stock/plugin lookups.
++        if (AosTile.TILE_SPEC.equals(tileSpec)) {
++            return mAosTileProvider.get();
++        }
++
+         // Stock tiles.
+         if (mTileMap.containsKey(tileSpec)
+                 // We should not return a Garbage Monitory Tile if the build is not Eng
+diff --git a/packages/SystemUI/src/com/android/systemui/qs/tiles/AosTile.java b/packages/SystemUI/src/com/android/systemui/qs/tiles/AosTile.java
+new file mode 100644
+index 0000000..372d5f1
+--- /dev/null
++++ b/packages/SystemUI/src/com/android/systemui/qs/tiles/AosTile.java
+@@ -0,0 +1,202 @@
++/*
++ * Copyright (C) 2025 The AOS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package com.android.systemui.qs.tiles;
++
++import android.content.Intent;
++import android.os.Handler;
++import android.os.Looper;
++import android.service.quicksettings.Tile;
++import android.util.Log;
++import android.view.View;
++import android.widget.Toast;
++
++import androidx.annotation.Nullable;
++
++import com.android.internal.logging.MetricsLogger;
++import com.android.internal.logging.nano.MetricsProto.MetricsEvent;
++import com.android.systemui.R;
++import com.android.systemui.aos.AosMetricsProvider;
++import com.android.systemui.dagger.qualifiers.Background;
++import com.android.systemui.dagger.qualifiers.Main;
++import com.android.systemui.plugins.ActivityStarter;
++import com.android.systemui.plugins.FalsingManager;
++import com.android.systemui.plugins.qs.QSTile.BooleanState;
++import com.android.systemui.plugins.statusbar.StatusBarStateController;
++import com.android.systemui.qs.QSHost;
++import com.android.systemui.qs.logging.QSLogger;
++import com.android.systemui.qs.tileimpl.QSTileImpl;
++
++import javax.inject.Inject;
++
++/**
++ * AOS Control quick settings tile.
++ *
++ * <p>Compact, always-visible status tile in the AOS "Quicksilver" style: it never toggles a
++ * boolean state, it reports the current CPU governor and zRAM footprint in its secondary label
++ * and opens the AOS Control Center on click (long press opens the CPU screen).
++ *
++ * <p>The tile stays useful on devices without cpufreq/zram nodes: it degrades to
++ * {@link Tile#STATE_UNAVAILABLE} with "n/a" labels and a click still launches the app.
++ *
++ * <p>Registration: {@code QSFactoryImpl} resolves {@link #TILE_SPEC} to an injected instance of
++ * this class. The tile is exposed to the QS editor through {@code quick_settings_tiles_stock} and
++ * added to the default layout through {@code quick_settings_tiles_default} (both in
++ * {@code res/values/config.xml}).
++ */
++public class AosTile extends QSTileImpl<BooleanState> {
++
++    private static final String TAG = "Tile.AosTile";
++
++    /** Unique tile spec, must match the entry in {@code quick_settings_tiles_stock}. */
++    public static final String TILE_SPEC = "aos_control";
++
++    /**
++     * Application id of the AOS Control Center.
++     *
++     * <p>Keep in sync with {@code apps/aos-control-center} ({@code applicationId} in
++     * {@code build.gradle.kts}). A mismatch only degrades to the "not installed" toast.
++     */
++    public static final String AOS_CONTROL_CENTER_PACKAGE = "org.aos.controlcenter";
++
++    /** Optional {@code String} extra understood by the Control Center: which screen to open. */
++    public static final String EXTRA_SCREEN = "aos.screen";
++    public static final String SCREEN_CPU = "cpu";
++
++    /** How often the tile re-reads the kernel metrics while it is visible. */
++    private static final long REFRESH_INTERVAL_MS = 5_000L;
++
++    private final AosMetricsProvider mMetrics = new AosMetricsProvider();
++    private final Icon mIcon = ResourceIcon.get(R.drawable.ic_qs_aos_control);
++
++    private boolean mListening;
++
++    private final Runnable mRefreshRunnable = new Runnable() {
++        @Override
++        public void run() {
++            refreshState();
++            if (mListening) {
++                mHandler.postDelayed(this, REFRESH_INTERVAL_MS);
++            }
++        }
++    };
++
++    @Inject
++    public AosTile(
++            QSHost host,
++            @Background Looper backgroundLooper,
++            @Main Handler mainHandler,
++            FalsingManager falsingManager,
++            MetricsLogger metricsLogger,
++            StatusBarStateController statusBarStateController,
++            ActivityStarter activityStarter,
++            QSLogger qsLogger) {
++        super(host, backgroundLooper, mainHandler, falsingManager, metricsLogger,
++                statusBarStateController, activityStarter, qsLogger);
++    }
++
++    @Override
++    public BooleanState newTileState() {
++        return new BooleanState();
++    }
++
++    @Override
++    public CharSequence getTileLabel() {
++        return mContext.getString(R.string.aos_qs_tile_label);
++    }
++
++    @Override
++    public boolean isAvailable() {
++        // Always present: the tile is the entry point to the AOS Control Center even when the
++        // kernel exposes no metrics (for example on the x86_64 emulator target).
++        return true;
++    }
++
++    @Override
++    public int getMetricsCategory() {
++        return MetricsEvent.QS_CUSTOM;
++    }
++
++    @Override
++    @Nullable
++    public Intent getLongClickIntent() {
++        return controlCenterIntent(SCREEN_CPU);
++    }
++
++    @Override
++    protected void handleClick(@Nullable View view) {
++        Intent intent = controlCenterIntent(null);
++        if (mContext.getPackageManager().resolveActivity(intent, 0) == null) {
++            Log.w(TAG, "AOS Control Center not installed: " + AOS_CONTROL_CENTER_PACKAGE);
++            mUiHandler.post(() -> Toast.makeText(mContext, R.string.aos_qs_tile_app_missing,
++                    Toast.LENGTH_SHORT).show());
++            return;
++        }
++        mActivityStarter.postStartActivityDismissingKeyguard(intent, 0);
++    }
++
++    @Override
++    protected void handleUpdateState(BooleanState state, Object arg) {
++        AosMetricsProvider.Snapshot snapshot = mMetrics.snapshot();
++
++        state.value = false;
++        state.state = snapshot.isUsable() ? Tile.STATE_ACTIVE : Tile.STATE_UNAVAILABLE;
++        state.icon = mIcon;
++        state.label = mContext.getString(R.string.aos_qs_tile_label);
++        state.secondaryLabel = buildSecondaryLabel(snapshot);
++        state.contentDescription = state.label + ", " + state.secondaryLabel;
++        state.handlesLongClick = true;
++    }
++
++    @Override
++    protected void handleSetListening(boolean listening) {
++        super.handleSetListening(listening);
++        mHandler.removeCallbacks(mRefreshRunnable);
++        mListening = listening;
++        if (listening) {
++            mHandler.post(mRefreshRunnable);
++        }
++    }
++
++    @Override
++    protected void handleDestroy() {
++        mListening = false;
++        mHandler.removeCallbacks(mRefreshRunnable);
++        super.handleDestroy();
++    }
++
++    private CharSequence buildSecondaryLabel(AosMetricsProvider.Snapshot snapshot) {
++        String governor = snapshot.hasCpuGovernor()
++                ? snapshot.governor
++                : mContext.getString(R.string.aos_qs_tile_unknown);
++        String zram = snapshot.hasZramMetrics()
++                ? AosMetricsProvider.formatBytes(snapshot.zramUsedBytes) + "/"
++                        + AosMetricsProvider.formatBytes(snapshot.zramTotalBytes)
++                : "zram " + mContext.getString(R.string.aos_qs_tile_unknown);
++        return governor + " \u00B7 " + zram;
++    }
++
++    private Intent controlCenterIntent(@Nullable String screen) {
++        Intent intent = new Intent(Intent.ACTION_MAIN)
++                .addCategory(Intent.CATEGORY_LAUNCHER)
++                .setPackage(AOS_CONTROL_CENTER_PACKAGE)
++                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
++        if (screen != null) {
++            intent.putExtra(EXTRA_SCREEN, screen);
++        }
++        return intent;
++    }
++}
