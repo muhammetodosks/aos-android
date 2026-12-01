@@ -77,17 +77,17 @@ and in SystemUI if you do not build against the platform stubs.
 
 | Key | Type | Values / default | Consumer |
 |---|---|---|---|
-| `aos_power_profile` | int | `0` balanced (default), `1` performance, `2` powersave | `AosPowerProfileController` (PMS), Control Center, SystemUI tile |
-| `aos_status_metrics` | int bit mask | default `0`; bit0 CPU, bit1 RAM, bit2 thermal, bit3 governor | SystemUI status bar patch |
-| `aos_lock_clock_format` | string | `SimpleDateFormat` pattern, e.g. `HH:mm`; `null`/empty = system 12/24h | SystemUI lock screen patch |
-| `aos_qs_layout` | string (JSON) | empty = AOSP default; e.g. `["wifi","bt","aos_cpu","aos_power"]` | SystemUI Quick Settings patch |
+| `aos_power_profile` | int | `0` balanced (default), `1` performance, `2` powersave | `AosPowerProfileController` (PMS), Control Center — **not** SystemUI |
+| `aos_status_metrics` | int bit mask | `0` off (default); `1` CPU freq, `2` RAM, `4` thermal, `8` governor; unknown bits masked; SystemUI shows ≤3 segments, priority thermal > RAM > CPU freq > governor | SystemUI status bar (`com.android.systemui.aos.AosSettings`) |
+| `aos_lock_clock_format` | string | `SimpleDateFormat` pattern (e.g. `HH:mm`); empty/null/invalid → system 12/24h. SystemUI validates: ≤24 chars, no control chars, pattern must construct `SimpleDateFormat` | SystemUI lock screen (`com.android.systemui.aos.AosSettings`) |
+| `aos_qs_layout` | string (JSON) | empty = AOSP default; e.g. `["wifi","bt","aos_control"]` (AOS tile spec is `aos_control`) | Reserved — **not consumed** by the current SystemUI patch set |
 
 Invalid/unknown values never crash the framework:
 
 * `aos_power_profile` outside `0..2` falls back to balanced and logs a warning.
-* unknown `aos_status_metrics` bits and unknown QS tiles are ignored by design.
-* an unparsable clock pattern is the SystemUI patch's responsibility to reject;
-  the framework stores it verbatim.
+* unknown `aos_status_metrics` bits and unknown QS tiles are ignored by design; SystemUI caps metrics at 3 segments.
+* an unparsable clock pattern is rejected by SystemUI (validation above) and
+  falls back to the system format; the framework stores it verbatim.
 
 ### Governor contract (native helper)
 
@@ -202,7 +202,7 @@ source build/envsetup.sh
 lunch aos_x86_64-userdebug            # or the Lineage target for the device
 m framework                            # framework.jar: Settings.System.AOS_*
 m services                             # services.jar: PowerManagerService + ActivityManagerService
-m SystemUI                             # consumes AOS_STATUS_METRICS / AOS_QS_LAYOUT / clock format
+m SystemUI                             # consumes AOS_STATUS_METRICS / AOS_LOCK_CLOCK_FORMAT
 m                                      # full systemimage
 ```
 

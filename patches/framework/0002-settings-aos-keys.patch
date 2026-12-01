@@ -1,8 +1,8 @@
 diff --git a/frameworks/base/core/java/android/provider/Settings.java b/frameworks/base/core/java/android/provider/Settings.java
-index 783483d..6474219 100644
+index 783483d..fd95a1b 100644
 --- a/frameworks/base/core/java/android/provider/Settings.java
 +++ b/frameworks/base/core/java/android/provider/Settings.java
-@@ -5117,6 +5117,107 @@ public final class Settings {
+@@ -5117,6 +5117,118 @@ public final class Settings {
           */
          public static final int SCREEN_BRIGHTNESS_MODE_AUTOMATIC = 1;
  
@@ -22,7 +22,9 @@ index 783483d..6474219 100644
 +         *
 +         * <p>Consumed by
 +         * {@code com.android.server.power.AosPowerProfileController}, which maps
-+         * the value to a CPU frequency governor through the AOS helper.
++         * the value to a CPU frequency governor through the AOS helper, and by
++         * the AOS Control Center. The current SystemUI patch set does not read
++         * this key.
 +         *
 +         * <p>Type: int, one of {@link #AOS_POWER_PROFILE_BALANCED},
 +         * {@link #AOS_POWER_PROFILE_PERFORMANCE} or
@@ -55,9 +57,11 @@ index 783483d..6474219 100644
 +        /**
 +         * AOS: bit mask selecting the system metrics shown in the status bar.
 +         *
-+         * <p>Consumed by the SystemUI status bar patch. Bits that are not
-+         * defined below must be ignored so that newer SystemUI builds can add
-+         * metrics without breaking older readers.
++         * <p>Consumed by the SystemUI status bar patch
++         * ({@code com.android.systemui.aos.AosSettings}). It is a bit mask, not
++         * a single selection: multiple metrics may be enabled at once. Unknown
++         * bits are masked off, and SystemUI shows at most three segments in the
++         * priority order thermal &gt; RAM &gt; CPU frequency &gt; governor.
 +         *
 +         * <p>Type: int (bit mask), default 0 (no AOS metrics).
 +         *
@@ -66,7 +70,7 @@ index 783483d..6474219 100644
 +        @Readable
 +        public static final String AOS_STATUS_METRICS = "aos_status_metrics";
 +
-+        /** AOS_STATUS_METRICS bit: CPU load. @hide */
++        /** AOS_STATUS_METRICS bit: CPU frequency. @hide */
 +        public static final int AOS_STATUS_METRICS_CPU = 1 << 0;
 +
 +        /** AOS_STATUS_METRICS bit: RAM usage. @hide */
@@ -81,10 +85,15 @@ index 783483d..6474219 100644
 +        /**
 +         * AOS: clock format used on the lock screen.
 +         *
-+         * <p>A pattern as understood by
-+         * {@link java.text.SimpleDateFormat}, for example {@code "HH:mm"} for a
-+         * 24-hour clock or {@code "hh:mm a"} for 12-hour. An empty or {@code null}
-+         * value means "follow the system 12/24-hour setting".
++         * <p>Consumed by the SystemUI lock screen patch
++         * ({@code com.android.systemui.aos.AosSettings}). The value is a
++         * {@link java.text.SimpleDateFormat} pattern, for example {@code "HH:mm"}
++         * for a 24-hour clock or {@code "hh:mm a"} for 12-hour.
++         *
++         * <p>SystemUI validates the value defensively: at most 24 characters,
++         * no control characters, and the pattern must construct a valid
++         * {@code SimpleDateFormat}. An empty, null or invalid value means
++         * "follow the system 12/24-hour setting".
 +         *
 +         * <p>Type: string.
 +         *
@@ -97,8 +106,10 @@ index 783483d..6474219 100644
 +         * AOS: Quick Settings layout.
 +         *
 +         * <p>JSON array describing the user's tile order and visibility, for
-+         * example {@code ["wifi","bt","aos_cpu","aos_power"]}. The SystemUI
-+         * Quick Settings patch owns the schema; unknown entries are skipped.
++         * example {@code ["wifi","bt","aos_control"]}. The AOS control tile is
++         * {@code "aos_control"}. The current SystemUI patch set does not consume
++         * this key yet; it is reserved so the Control Center and a future QS
++         * layout patch can share one schema. Unknown entries must be skipped.
 +         *
 +         * <p>Type: string (JSON), empty means "use the AOSP default layout".
 +         *
