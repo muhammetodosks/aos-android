@@ -137,10 +137,15 @@ literal string kullanır ki framework yaması olmadan da derlenebilsin.
 
 Framework sözleşmesindeki diğer iki anahtar bu yama setinde **tüketilmez**:
 
-- `aos_qs_layout` (String JSON array) — QS düzeni/AOS'a özel tile yerleşimi; ayrı iş.
-  Örnekteki `aos_cpu`/`aos_power` spec'leri bu yamalarda yok; buradaki tile spec'i
-  `aos_control`.
-- `aos_power_profile` (int) — güç profili; `aosd`/Control Center tarafının işi.
+- `aos_qs_layout` (String JSON array) — **rezerve**; framework yamasında örnek
+  `["wifi","bt","aos_control"]` olarak güncellendi ve "şu anki SystemUI yama seti
+  tarafından okunmuyor" diye işaretlendi. Buradaki tile spec'i `aos_control` ile
+  uyumludur, ancak bu yamalar anahtarı okumaz; QS düzeni ayrı bir iştir.
+- `aos_power_profile` (int) — güç profili; tüketiciler framework + AOS Control Center
+  (`aosd`), **SystemUI değil**.
+
+`AosSettings` sınıfı bilinmeyen bitleri `STATUS_METRICS_KNOWN_MASK` ile temizler;
+ileride yeni segment eklenirse eski SystemUI çökmez, yeni biti yok sayar.
 
 `AosSettings` sınıfı bilinmeyen bitleri `STATUS_METRICS_KNOWN_MASK` ile temizler;
 ileride yeni segment eklenirse eski SystemUI çökmez, yeni biti yok sayar.
