@@ -1,31 +1,44 @@
 # AOS — Durum Panosu
 
-Son güncelleme: 2026-12-01 20:25
+Son güncelleme: 2026-12-01 20:55
 
 ## Özet
-AOS deposu `/mnt/anka/AOS` üzerinde kuruldu; 6 kişilik ajan ekibi paralel
-çalışıyor. Yerelde tam ROM derlenemez (8 GB RAM) → **prebuilt taban + kaynak
-yamaları + CI derlemesi** stratejisi uygulanıyor.
+AOS deposu `/mnt/anka/AOS`. Yerelde tam ROM derlenemez (8 GB RAM) →
+**prebuilt taban + kaynak yamaları + CI derlemesi** stratejisi.
 
-## Doğrulanmış (kanıtlı)
-| İş | Kanıt |
-|---|---|
-| Prebuilt taban açılışı (aos_dev, android-30 default) | `docs/evidence/base-image.md` — 63 s, SystemUI pid 740, 163 paket |
-| Gerçek SystemUI içeren imaj tespiti | aynı dosya — `aosp_atd` SystemUI'siz, `default` SystemUI'li |
-| Emülatör smoke (ATD) | `tests/results/smoke-20261201-201448.log` — PASS=4 FAIL=0 SKIP=1 |
-| Ortam kontrolü | `scripts/env-check.sh` — 9 PASS / 2 WARN / 0 FAIL |
-| Script sözdizimi | `bash -n` tümü OK |
-| Framework yamaları gerçek AOSP 14'e uygulanıyor | `docs/evidence/framework-patches-apply.md` — 3/3 CLEAN + cumulative OK |
-| `aosd` derleniyor + 144 test geçiyor + gerçek JSON | `docs/evidence/native-aosd.md` |
-| Kernel paketi | `patches/kernel/scripts/selfcheck.sh` — 15/15 PASS |
+## Katmanlar (hepsi merge edildi)
+| Katman | Durum | Kanıt |
+|---|---|---|
+| Kernel | yama paketi + selfcheck | `patches/kernel/scripts/selfcheck.sh` 15/15 PASS |
+| Native (`aosd`) | **derlendi**, 144 test | `docs/evidence/native-aosd.md` |
+| Framework (Java) | 4 yama gerçek AOSP 14'e uygulanıyor | `docs/evidence/framework-patches-apply.md` |
+| SystemUI | 3 yama gerçek LineageOS 20'ye uygulanıyor | `docs/evidence/systemui-patches-apply.md` |
+| Uygulama | **APK derlendi + emülatörde çalıştı** | `docs/evidence/control-center.md` |
+| Cihaz ağacı | `device/aos_x86_64` | `repo`/CI hedefi |
+| CI | GitHub Actions 16 GB runner | `ci/aos-full-build.yml` |
+| Prebuilt taban | açılıyor (SystemUI pid 740) | `docs/evidence/base-image.md` |
+| Smoke (ATD) | PASS=4 FAIL=0 SKIP=1 | `tests/results/smoke-20261201-201448.log` |
 
-## Devam eden
-- `apps/aos-control-center` — APK derlemesi (app-eng)
-- `patches/systemui` — QS tile, durum çubuğu, kilit ekranı (systemui-eng)
+## Sözleşme (tek doğru kaynak)
+| Anahtar | Tip | Değer |
+|---|---|---|
+| `aos_power_profile` | int | 0 dengeli (schedutil) / 1 performans / 2 tasarruf |
+| `aos_status_metrics` | int bitmask | 1 CPU, 2 RAM, 4 termal, 8 governor (bilinmeyen bitler korunur) |
+| `aos_lock_clock_format` | string | `SimpleDateFormat` deseni (≤24 karakter, doğrulanır; geçersiz → sistem) |
+| `aos_qs_layout` | string | rezerve, bu yamalar tüketmiyor |
 
-## Sıradaki adımlar
-1. Ajan çıktılarını merge et, her birini doğrula (script + diff lint).
-2. `make app` ile APK üret, `aapt dump badging` kanıtı.
-3. `aos_dev` AVD'ye APK kur, ekran görüntüsü al.
-4. SystemUI yamalarını CI'da derlenmek üzere paketle.
-5. Stabil sürüm notları ve ROM paketi (CI artefaktı).
+Package: `dev.aos.controlcenter` (SystemUI sabiti, uygulama `applicationId`, tile deep-link `aos.screen=cpu` — üçü aynı).
+
+Yazma yolu: dört anahtar `Settings.System.PUBLIC_SETTINGS`'e eklendi (`patches/framework/0002`, commit `cde972a`) — yoksa `targetSdk>22` uygulamalar yazamıyor (gerçek istisna kaydı `docs/evidence/control-center.md`).
+
+## Dürüstlük notu
+- Derleme iddiası yalnızca gerçekten derlenenler için: `aosd` (host), uygulama APK.
+- Framework/SystemUI yamaları **derlenmedi**; her yama başlığında "NOT COMPILED" yazıyor. Kanıt = gerçek kaynağa `git apply` + CI tanımı.
+- Kernel `0002-aos-build-integration.patch` bağlamı doğrulanamadı → `exit 2` + manuel adım.
+
+## Sıradaki adımlar (CI)
+1. `ci/aos-full-build.yml` çalıştır (16 GB runner): LineageOS 21 + yamalar + `m -j8`.
+2. Üretilen `system.img`/`boot.img`'i `releases/` altına al, imzala.
+3. `m SystemUI` çıktısında QS tile'ı ve durum çubuğu göstergesini doğrula.
+4. Yazma yolunu (PUBLIC_SETTINGS) derlenmiş imajda test et.
+5. Sürüm notları + ROM paketi.
