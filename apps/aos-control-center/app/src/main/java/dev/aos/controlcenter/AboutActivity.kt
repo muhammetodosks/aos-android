@@ -4,6 +4,7 @@ import android.content.pm.PackageInfo
 import android.os.Build
 import android.os.Bundle
 import dev.aos.controlcenter.aosd.AosServiceClient
+import dev.aos.controlcenter.core.AosSettings
 import dev.aos.controlcenter.core.Device
 import dev.aos.controlcenter.core.SysFs
 
@@ -34,6 +35,25 @@ class AboutActivity : BaseActivity() {
         row("Veri kaynakları", "/proc, /sys, AIDL")
         row("Servis sağlayıcı", "aosd (native daemon)")
         note("Bu uygulama AOS'un denetim merkezidir: CPU, bellek, güç ve termal durumu gösterir. aosd yoksa /proc ve /sys üzerinden okur.")
+
+        section("AOS ayarları (Settings.System)")
+        row("aos_power_profile", AosSettings.profileLabel(AosSettings.powerProfile(this)), mono = false)
+        row(
+            "aos_status_metrics",
+            (AosSettings.statusMetrics(this) ?: 0).toString() + " · " +
+                AosSettings.describeMetrics(AosSettings.statusMetrics(this))
+        )
+        row(
+            "aos_lock_clock_format",
+            AosSettings.lockClockFormat(this)?.ifEmpty { "boş (sistem varsayılanı)" }
+                ?: "ayarlanmamış (sistem varsayılanı)"
+        )
+        row(
+            "aos_qs_layout",
+            AosSettings.qsLayout(this)?.ifEmpty { "boş (AOSP varsayılanı)" }
+                ?: "ayarlanmamış (AOSP varsayılanı)"
+        )
+        note("Anahtarlar framework'te @hide; burada literal adlar kullanılır. Yazma işlemleri Güç ekranındadır ve WRITE_SETTINGS izni ister.")
 
         section("AIDL sözleşmesi")
         row("Arayüz", "dev.aos.controlcenter.IAosService")

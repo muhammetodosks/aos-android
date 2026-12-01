@@ -13,13 +13,13 @@ Command (canonical repo wrapper; it calls
 
 ```console
 $ scripts/build-app.sh
-BUILD SUCCESSFUL in 38s
-36 actionable tasks: 4 executed, 32 up-to-date
+BUILD SUCCESSFUL in 52s
+36 actionable tasks: 12 executed, 24 up-to-date
 
 BUILD OK
   apk:    releases/AOS-Control-Center.apk
-  size:   2478028 bytes
-  sha256: 386ff32c8f0f40760f1318282fd74c22f92a007767d78910a5c1d06a4b85141b
+  size:   2494736 bytes
+  sha256: 97cd95baa79152edec8dadf6df59fb5e99c531db53097d7bc7edbe8962de29e4
   source: apps/aos-control-center/app/build/outputs/apk/debug/app-debug.apk
 ```
 
@@ -29,7 +29,7 @@ A clean build (`scripts/build-app.sh --clean`) also succeeded:
 ## 2. APK identity (`aapt dump badging`, excerpt)
 
 ```console
-package: name='dev.aos.controlcenter' versionCode='1' versionName='0.1.0' platformBuildVersionName='14' platformBuildVersionCode='34' compileSdkVersion='34' compileSdkVersionCodename='14'
+package: name='dev.aos.controlcenter' versionCode='2' versionName='0.2.0' platformBuildVersionName='14' platformBuildVersionCode='34' compileSdkVersion='34' compileSdkVersionCodename='14'
 sdkVersion:'30'
 targetSdkVersion:'34'
 application-label:'AOS Control Center'
@@ -89,8 +89,8 @@ Values read from the live device (uiautomator dumps):
 | Panel | Model `Android SDK built for x86_64`, hardware `ranchu`, Android `11 (API 30)`, kernel `5.4.86-android11-…`, uptime `0d 00h 04m 01s`, 2 cores, governor `schedutil` |
 | CPU | 2 cores, governor `schedutil`, per-core `cpu0/cpu1` rows, available governors `conservative powersave performance schedutil` |
 | Bellek | MemTotal `1.93 GiB`, MemAvailable `1.13 GiB`, Cached `1.11 GiB`, usage `41.5 %`, SwapTotal/Free `1.45 GiB` |
-| Güç / Termal | battery `100 %`, `şarj oluyor`, health `iyi`, `25.0 °C`, `5.000 V`, AC |
-| Hakkında | package `dev.aos.controlcenter`, version `0.1.0`, min/target `30 / 34`, debug, AIDL contract |
+| Güç / Termal | battery `100 %`, `şarj oluyor`, health `iyi`, `25.0 °C`, `5.000 V`, AC; `aos_power_profile=1` shown as `performans`; `aos_status_metrics=5` shown as `CPU, termal` |
+| Hakkında | package `dev.aos.controlcenter`, version `0.2.0`, min/target `30 / 34`, debug, AIDL contract, all four `aos_*` keys |
 
 Screenshots: `evidence/panel.png`, `evidence/cpu.png`, `evidence/memory.png`,
 `evidence/power.png`, `evidence/about.png`.
@@ -147,3 +147,56 @@ deterministic option; `getLaunchIntentForPackage()` is the safe guard.
 - Release signing / minification not configured.
 - `aosd` binder path is exercised only in the "service absent" case; the daemon
   itself does not exist yet.
+
+## 7. AOS settings integration (v0.2.0)
+
+Contract from `patches/framework/README.md`: `aos_power_profile` (int 0..2),
+`aos_status_metrics` (bit mask), `aos_lock_clock_format` (string),
+`aos_qs_layout` (JSON string).
+
+### Read path — works
+
+Settings written by a privileged writer (shell) are displayed after "Yenile":
+
+```console
+$ adb shell settings put system aos_power_profile 1
+$ adb shell settings put system aos_status_metrics 5
+# Power screen:
+Geçerli                 performans
+aos_status_metrics      5
+Açık                    CPU, termal
+```
+
+### Write path — blocked by the stock SettingsProvider (framework gap)
+
+`WRITE_SETTINGS` was granted and `Settings.System.canWrite()` returned true:
+
+```console
+$ adb shell appops set dev.aos.controlcenter WRITE_SETTINGS allow
+$ adb shell appops get dev.aos.controlcenter WRITE_SETTINGS
+WRITE_SETTINGS: allow
+
+# tap "Performans" in the app
+$ adb shell settings get system aos_power_profile
+null
+```
+
+The provider rejects the mutation (logcat, app did not crash):
+
+```text
+E DatabaseUtils: java.lang.IllegalArgumentException: You cannot keep your settings in the secure settings.
+E DatabaseUtils:   at com.android.providers.settings.SettingsProvider.warnOrThrowForUndesiredSecureSettingsMutationForTargetSdk(SettingsProvider.java:2152)
+E DatabaseUtils:   at com.android.providers.settings.SettingsProvider.enforceRestrictedSystemSettingsMutationForCallingPackage(SettingsProvider.java:1937)
+E DatabaseUtils:   at com.android.providers.settings.SettingsProvider.mutateSystemSetting(SettingsProvider.java:1764)
+```
+
+Cause: non-public `Settings.System` keys cannot be mutated by non-system UIDs
+when `targetSdk > 22`, regardless of `WRITE_SETTINGS`. Fix belongs to the
+framework patch: add the four `aos_*` keys to
+`Settings.System.PUBLIC_SETTINGS` in `0002-settings-aos-keys.patch` (or patch
+`SettingsProvider`). No app change is needed once the key is public — the app
+already uses the literal key strings.
+
+App behaviour on rejection: value unchanged, Toast
+`Yazılamadı: anahtar SettingsProvider tarafından kısıtlı (PUBLIC_SETTINGS)`,
+inline note on the Power screen, no crash, no logcat exception from the app.

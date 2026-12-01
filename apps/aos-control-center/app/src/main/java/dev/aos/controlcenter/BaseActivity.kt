@@ -143,6 +143,38 @@ abstract class BaseActivity : Activity() {
         content.addView(view, lp)
     }
 
+    /**
+     * Row of equally weighted action buttons, e.g. power profiles or metric
+     * toggles. Kept small so four buttons fit on a phone width.
+     */
+    protected fun actionsRow(vararg actions: Pair<String, () -> Unit>) {
+        val rowView = LinearLayout(this)
+        rowView.orientation = LinearLayout.HORIZONTAL
+        rowView.setPadding(0, dp(4), 0, dp(8))
+        for ((text, action) in actions) {
+            val button = Button(this)
+            button.text = text
+            button.textSize = 12f
+            button.isAllCaps = false
+            button.minWidth = 0
+            button.minimumWidth = 0
+            button.setPadding(dp(2), 0, dp(2), 0)
+            button.setTextColor(0xFF3DDC84.toInt())
+            button.setOnClickListener { action() }
+            rowView.addView(
+                button,
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            )
+        }
+        content.addView(
+            rowView,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
+    }
+
     private fun divider() {
         val view = View(this)
         view.setBackgroundColor(0xFF1E2830.toInt())
