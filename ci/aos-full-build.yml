@@ -1,0 +1,282 @@
+# AOS full build — GitHub Actions
+#
+# THIS IS THE ONLY PLACE A REAL AOSP/LINEAGEOS BUILD HAPPENS.
+# The local machine is 7.7 GiB RAM / 4 threads and cannot run Soong+Ninja
+# (docs/CONSTRAINTS.md). Locally we only build the Control Center APK and run
+# the prebuilt emulator image.
+#
+# Honesty notes (read before trusting this workflow):
+#   * A full LineageOS 21 build needs ~16 GiB RAM (32 GiB recommended) and
+#     ~150-250 GiB free disk. A stock GitHub-hosted runner does NOT have that
+#     disk. Set the `runner` input to a large runner / self-hosted machine
+#     with >= 16 GiB RAM and >= 200 GiB free disk.
+#   * `aos_x86_64` is a PLACEHOLDER target: it only exists once
+#     device/aos_x86_64/{aos_x86_64.mk,BoardConfig.mk,...} is present in this
+#     repo. If it is absent, the workflow falls back to the upstream
+#     `aosp_x86_64` emulator target so the toolchain and patches are still
+#     exercised — and says so in the log. A fallback build is NOT an AOS ROM.
+#   * Downloading the LineageOS tree is several tens of GiB. `--depth=1`
+#     keeps it as small as repo allows; the sync step aborts if free disk
+#     drops below 12 GiB.
+#   * This workflow has NOT been executed yet. Do not report CI results until
+#     a run has actually completed.
+#
+# Trigger: manual (workflow_dispatch) or pushes touching build inputs.
+name: aos-full-build
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: "Runner label (needs >=16 GiB RAM / >=200 GiB disk)"
+        type: string
+        default: ubuntu-22.04
+      target:
+        description: "Lunch target (aos_x86_64 is the AOS placeholder target)"
+        type: string
+        default: aos_x86_64
+      repo_branch:
+        description: "LineageOS branch"
+        type: string
+        default: lineage-21.0
+      allow_tight_disk:
+        description: "Continue even if free disk < 140 GiB (build will probably fail)"
+        type: boolean
+        default: false
+  push:
+    branches: [main]
+    paths:
+      - "patches/**"
+      - "device/**"
+      - "native/**"
+      - "scripts/apply-patches.sh"
+      - "ci/aos-full-build.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aos-full-build-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  AOS_REPO_BRANCH: ${{ inputs.repo_branch || 'lineage-21.0' }}
+  AOS_TARGET: ${{ inputs.target || 'aos_x86_64' }}
+  CCACHE_DIR: ${{ github.workspace }}/.ccache
+  CCACHE_MAXSIZE: 20G
+  USE_CCACHE: "1"
+  # Keep Java from grabbing the whole runner.
+  JAVA_TOOL_OPTIONS: "-Xmx4g -Dfile.encoding=UTF-8"
+
+jobs:
+  full-build:
+    name: LineageOS 21 + AOS patches (${{ inputs.target || 'aos_x86_64' }})
+    runs-on: ${{ inputs.runner || 'ubuntu-22.04' }}
+    timeout-minutes: 480
+
+    steps:
+      - name: Checkout AOS
+        uses: actions/checkout@v4
+
+      - name: Report runner resources
+        shell: bash
+        run: |
+          echo "cores: $(nproc)"
+          free -h
+          df -h /
+          echo "::notice::Full build needs >=16 GiB RAM and >=200 GiB disk; see docs/BUILD.md"
+
+      # Frees ~20-30 GiB on a stock runner. It is not enough for a full build —
+      # this is a best-effort cleanup, not a substitute for a large runner.
+      - name: Free disk space (best effort)
+        shell: bash
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+                      /opt/hostedtoolcache/CodeQL /usr/local/share/boost || true
+          sudo docker image prune --all --force || true
+          sudo apt-get clean
+          df -h /
+
+      - name: Disk-space guard
+        shell: bash
+        env:
+          ALLOW_TIGHT: ${{ inputs.allow_tight_disk }}
+        run: |
+          set -euo pipefail
+          avail_kb=$(df -Pk / | awk 'NR==2 { print $4 }')
+          avail_gib=$(( avail_kb / 1024 / 1024 ))
+          echo "free disk: ${avail_gib} GiB"
+          if [ "$avail_gib" -lt 140 ]; then
+            if [ "${ALLOW_TIGHT:-false}" = "true" ]; then
+              echo "::warning::only ${avail_gib} GiB free — continuing because allow_tight_disk=true"
+            else
+              echo "::error::only ${avail_gib} GiB free; a full LineageOS build needs ~150-250 GiB."
+              echo "::error::Use a larger/self-hosted runner, or re-run with allow_tight_disk=true (expected to fail)."
+              exit 1
+            fi
+          fi
+
+      - name: Install build dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc bison build-essential ccache curl flex g++-multilib gcc-multilib \
+            git gnupg gperf imagemagick lib32ncurses5-dev lib32readline-dev \
+            lib32z1-dev libelf-dev liblz4-tool libncurses5 libncurses5-dev \
+            libsdl1.2-dev libssl-dev libxml2 libxml2-utils lzop pngcrush \
+            rsync schedtool squashfs-tools xsltproc zip zlib1g-dev python3
+          ccache --version | head -n 1
+          mkdir -p "$CCACHE_DIR"
+          ccache -M "$CCACHE_MAXSIZE"
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Cache ccache
+        uses: actions/cache@v4
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-${{ runner.os }}-${{ env.AOS_REPO_BRANCH }}-${{ hashFiles('patches/**/*.patch', 'device/**') }}
+          restore-keys: |
+            ccache-${{ runner.os }}-${{ env.AOS_REPO_BRANCH }}-
+            ccache-${{ runner.os }}-
+
+      - name: Install repo
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/bin"
+          curl -fsSL https://storage.googleapis.com/git-repo-downloads/repo -o "$HOME/bin/repo"
+          chmod +x "$HOME/bin/repo"
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+          "$HOME/bin/repo" --version
+
+      # --depth=1 keeps history out; the LineageOS manifest still pulls
+      # ~40-60 GiB of working trees, hence the size guard inside the sync loop.
+      - name: repo init (${{ env.AOS_REPO_BRANCH }})
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p aosp
+          cd aosp
+          repo init -u https://github.com/LineageOS/android.git \
+                    -b "$AOS_REPO_BRANCH" --depth=1
+          du -sh .repo
+
+      - name: repo sync (with disk guard)
+        shell: bash
+        timeout-minutes: 180
+        run: |
+          set -euo pipefail
+          cd aosp
+          repo sync -c -j"$(nproc)" --force-sync --no-clone-bundle --no-tags &
+          sync_pid=$!
+          while kill -0 "$sync_pid" 2>/dev/null; do
+            avail_kb=$(df -Pk / | awk 'NR==2 { print $4 }')
+            avail_gib=$(( avail_kb / 1024 / 1024 ))
+            if [ "$avail_gib" -lt 12 ]; then
+              echo "::error::disk below 12 GiB during sync (${avail_gib} GiB) — aborting"
+              kill "$sync_pid" 2>/dev/null || true
+              wait "$sync_pid" 2>/dev/null || true
+              exit 1
+            fi
+            sleep 60
+          done
+          wait "$sync_pid"
+          du -sh .repo
+          df -h /
+
+      - name: Install AOS device tree
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -d device/aos_x86_64 ]; then
+            mkdir -p aosp/device
+            rm -rf aosp/device/aos_x86_64
+            cp -a device/aos_x86_64 aosp/device/aos_x86_64
+            echo "installed device/aos_x86_64"
+          else
+            echo "::warning::device/aos_x86_64 is missing — AOS target unavailable, will fall back to aosp_x86_64"
+          fi
+
+      - name: Apply AOS patches
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./scripts/apply-patches.sh aosp
+
+      - name: Choose lunch target
+        shell: bash
+        run: |
+          set -euo pipefail
+          target="$AOS_TARGET"
+          if [ ! -f "aosp/device/${target}/AndroidProducts.mk" ] \
+             && [ ! -f "aosp/device/${target}/${target}.mk" ]; then
+            echo "::warning::AOS target '$target' has no device tree — falling back to aosp_x86_64"
+            echo "::warning::this validates the build chain, it does NOT produce an AOS ROM"
+            target="aosp_x86_64"
+          fi
+          echo "AOS_BUILD_TARGET=$target" >> "$GITHUB_ENV"
+          echo "selected target: $target"
+
+      - name: Build (breakfast + m -j8)
+        shell: bash
+        timeout-minutes: 300
+        run: |
+          set -euo pipefail
+          cd aosp
+          export CCACHE_EXEC="$(command -v ccache)"
+          export USE_CCACHE=1
+          # shellcheck disable=SC1091
+          source build/envsetup.sh
+          # `breakfast` = lunch + mka for the selected target. For the AOS
+          # placeholder target this only works once device/aos_x86_64 lands.
+          breakfast "$AOS_BUILD_TARGET"
+          m -j8
+          ccache -s
+
+      - name: Collect artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="aosp/out/target/product/$AOS_BUILD_TARGET"
+          mkdir -p artifacts
+          for img in boot.img system.img vendor.img ramdisk.img; do
+            if [ -f "$out/$img" ]; then
+              cp "$out/$img" "artifacts/${AOS_BUILD_TARGET}-${img}"
+              echo "collected $img ($(du -h "$out/$img" | cut -f1))"
+            else
+              echo "::warning::missing $out/$img"
+            fi
+          done
+          ls -lh artifacts || true
+
+      - name: Build summary
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo "### AOS full build"
+            echo "- branch: \`$AOS_REPO_BRANCH\`"
+            echo "- target: \`$AOS_BUILD_TARGET\` (placeholder unless device/aos_x86_64 existed)"
+            echo "- runner: \`${{ runner.name }}\` / \`${{ runner.os }}\`"
+            echo "- status: \`${{ job.status }}\`"
+            echo ""
+            echo "A fallback to \`aosp_x86_64\` means the toolchain and patches built,"
+            echo "but the result is an AOSP emulator image, not an AOS ROM."
+          } >> "$GITHUB_STEP_SUMMARY"
+          df -h /
+
+      - name: Upload images
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: aos-images-${{ env.AOS_BUILD_TARGET }}-${{ github.sha }}
+          path: artifacts/*
+          if-no-files-found: warn
+          retention-days: 14
