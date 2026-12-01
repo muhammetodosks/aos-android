@@ -1,0 +1,13 @@
+# AOS aosd — file contexts.
+#
+# Merge these lines into device/aos_x86_64/sepolicy/file_contexts (or keep this
+# file in the device sepolicy directory, which Soong concatenates).
+#
+# The /data/system/aos entry is created by the `on post-fs-data` block in
+# init.aos.rc; init applies these contexts when it creates the directory, so
+# no restorecon step is required for a fresh device. For upgrades from a build
+# without this context, run:
+#   restorecon -RF /data/system/aos
+
+/system/bin/aosd        u:object_r:aosd_exec:s0
+/data/system/aos(/.*)?  u:object_r:aosd_config_file:s0

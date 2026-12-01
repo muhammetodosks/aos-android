@@ -1,0 +1,72 @@
+// AOS aosd — native system daemon.
+//
+// Full AOSP/LineageOS build (CI only, 16 GB runner):
+//     m aosd
+//
+// Host-side verification (no AOSP tree needed): native/aosd/Makefile
+//     make check      # g++ -std=c++17 -fsyntax-only with stub headers
+//     make test       # 144 assertions against parser/allowlist/controller
+//     make check-aidl # IAosService.aidl structural validation
+//
+// Notes:
+//  * cpp_std "c++17" matches the standard used by the host syntax check.
+//  * The AIDL interface is system-internal and unstable (not VINTF), so it is
+//    not exposed to vendor processes. Java backend is enabled for the
+//    framework wrapper and the Control Center.
+//  * The generated NDK library is referenced as "com.aos.IAosService-ndk".
+//    If your Soong version prints a different generated module name for an
+//    unstable interface (e.g. no -ndk suffix), adjust the deps entry below;
+//    `m com.aos.IAosService` prints the modules it produces.
+
+aidl_interface {
+    name: "com.aos.IAosService",
+    unstable: true,
+    srcs: ["aidl/com/aos/*.aidl"],
+    local_include_dir: "aidl",
+    backend: {
+        java: {
+            enabled: true,
+        },
+        ndk: {
+            enabled: true,
+        },
+        cpp: {
+            enabled: false,
+        },
+    },
+}
+
+cc_binary {
+    name: "aosd",
+    srcs: [
+        "main.cpp",
+        "metrics.cpp",
+        "config.cpp",
+        "controller.cpp",
+        "system_io.cpp",
+        "binder_service.cpp",
+        "log.cpp",
+    ],
+    cpp_std: "c++17",
+    include_dirs: [
+        "native/aosd",
+    ],
+    cflags: [
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-Wthread-safety",
+    ],
+    shared_libs: [
+        "liblog",
+        "libbinder_ndk",
+    ],
+    deps: [
+        "com.aos.IAosService-ndk",
+    ],
+    init_rc: ["init.aos.rc"],
+    min_sdk_version: "30",
+    // The daemon is a system component; do not install to vendor.
+    vendor: false,
+    product_specific: false,
+}
