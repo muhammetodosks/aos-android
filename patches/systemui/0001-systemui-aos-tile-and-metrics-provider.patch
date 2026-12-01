@@ -11,6 +11,8 @@
 # Notes:
 #   New AOS Control quick settings tile (Quicksilver style): shows the CPU governor
 #   and zRAM usage, opens the AOS Control Center, refreshes every 5s while visible.
+#   Click: ACTION_MAIN/CATEGORY_LAUNCHER setPackage(dev.aos.controlcenter);
+#   long-press adds aos.screen=cpu for the app's singleTop MainActivity.
 #   Registers the tile in QSFactoryImpl through an injected Provider<AosTile> and
 #   adds it to quick_settings_tiles_default / quick_settings_tiles_stock.
 #   Does NOT change Android.bp: Soong globs packages/SystemUI/src/**/*.java.
@@ -109,10 +111,10 @@ index 6eba723..92362e2 100644
      <!-- The tiles to display in QuickSettings -->
 diff --git a/packages/SystemUI/src/com/android/systemui/aos/AosMetricsProvider.java b/packages/SystemUI/src/com/android/systemui/aos/AosMetricsProvider.java
 new file mode 100644
-index 0000000..d34f60b
+index 0000000..09a2f65
 --- /dev/null
 +++ b/packages/SystemUI/src/com/android/systemui/aos/AosMetricsProvider.java
-@@ -0,0 +1,320 @@
+@@ -0,0 +1,334 @@
 +/*
 + * Copyright (C) 2025 The AOS Project
 + *
@@ -432,13 +434,27 @@ index 0000000..d34f60b
 +        }
 +        return String.format(Locale.US, "%.0f MHz", khz / 1000.0);
 +    }
++
++    /**
++     * Compact frequency for the status bar, e.g. {@code 1804800} becomes {@code 1.8GHz}.
++     * Kept short so several segments fit next to the system icons.
++     */
++    public static String formatFrequencyCompact(long khz) {
++        if (khz < 0) {
++            return "n/a";
++        }
++        if (khz >= 1000000L) {
++            return String.format(Locale.US, "%.1fGHz", khz / 1000000.0);
++        }
++        return String.format(Locale.US, "%.0fMHz", khz / 1000.0);
++    }
 +}
 diff --git a/packages/SystemUI/src/com/android/systemui/aos/AosSettings.java b/packages/SystemUI/src/com/android/systemui/aos/AosSettings.java
 new file mode 100644
-index 0000000..acf96bc
+index 0000000..062cb3d
 --- /dev/null
 +++ b/packages/SystemUI/src/com/android/systemui/aos/AosSettings.java
-@@ -0,0 +1,115 @@
+@@ -0,0 +1,98 @@
 +/*
 + * Copyright (C) 2025 The AOS Project
 + *
@@ -476,64 +492,47 @@ index 0000000..acf96bc
 +public final class AosSettings {
 +
 +    /**
-+     * Which metric the optional status bar indicator shows.
++     * Bitmask selecting the segments of the optional status bar metrics indicator.
 +     *
-+     * <p>Type: int. One of {@link #STATUS_METRICS_OFF}, {@link #STATUS_METRICS_CPU_TEMP},
-+     * {@link #STATUS_METRICS_RAM_PRESSURE}.
++     * <p>Type: int, default {@code 0} (indicator off). Bit 0 (value 1) shows the CPU
++     * frequency, bit 1 (value 2) the RAM pressure percentage, bit 2 (value 4) the CPU
++     * temperature and bit 3 (value 8) the CPU governor. Unknown bits are ignored, so the
++     * AOS Control Center can add new segments without breaking older SystemUI builds.
++     *
++     * <p>When several bits are set the indicator shows at most
++     * {@code AosStatusMetricsController.MAX_SEGMENTS} segments, in the order thermal, RAM,
++     * CPU frequency, governor.
 +     */
 +    public static final String AOS_STATUS_METRICS = "aos_status_metrics";
 +
 +    /**
 +     * Lock screen clock format override.
 +     *
-+     * <p>Type: string. One of {@link #LOCK_CLOCK_SYSTEM}, {@link #LOCK_CLOCK_12H},
-+     * {@link #LOCK_CLOCK_24H}.
++     * <p>Type: string, a {@link java.text.SimpleDateFormat} pattern such as
++     * {@code "HH:mm"} or {@code "hh:mm a"}. Empty or {@code null} means "follow the system
++     * 12/24-hour setting". The pattern is validated and length-limited by
++     * {@code AnimatableClockView} before it is used (an invalid pattern is ignored).
 +     */
 +    public static final String AOS_LOCK_CLOCK_FORMAT = "aos_lock_clock_format";
 +
-+    /** Status bar indicator disabled (default). */
-+    public static final int STATUS_METRICS_OFF = 0;
-+    /** Status bar indicator shows the CPU temperature in degrees Celsius. */
-+    public static final int STATUS_METRICS_CPU_TEMP = 1;
-+    /** Status bar indicator shows the used RAM percentage. */
-+    public static final int STATUS_METRICS_RAM_PRESSURE = 2;
-+
-+    /** Lock screen clock follows the system 12/24-hour setting (default). */
-+    public static final String LOCK_CLOCK_SYSTEM = "system";
-+    /** Lock screen clock always uses the 12-hour pattern. */
-+    public static final String LOCK_CLOCK_12H = "12h";
-+    /** Lock screen clock always uses the 24-hour pattern. */
-+    public static final String LOCK_CLOCK_24H = "24h";
++    /** Status bar segment: CPU frequency. */
++    public static final int STATUS_METRICS_CPU_FREQ = 1;
++    /** Status bar segment: used RAM percentage. */
++    public static final int STATUS_METRICS_RAM_PRESSURE = 1 << 1;
++    /** Status bar segment: CPU temperature in degrees Celsius. */
++    public static final int STATUS_METRICS_THERMAL = 1 << 2;
++    /** Status bar segment: CPU governor name. */
++    public static final int STATUS_METRICS_GOVERNOR = 1 << 3;
++    /** All bits this SystemUI version understands. */
++    public static final int STATUS_METRICS_KNOWN_MASK = 0xF;
 +
 +    private AosSettings() {
 +    }
 +
-+    /** Returns the status bar metrics mode, or {@link #STATUS_METRICS_OFF} on any error. */
-+    public static int getStatusMetricsMode(Context context) {
-+        return getInt(context.getContentResolver(), AOS_STATUS_METRICS, STATUS_METRICS_OFF);
-+    }
-+
-+    /** Returns the lock clock format override, or {@link #LOCK_CLOCK_SYSTEM} on any error. */
-+    public static String getLockClockFormat(Context context) {
-+        return getString(context.getContentResolver(), AOS_LOCK_CLOCK_FORMAT, LOCK_CLOCK_SYSTEM);
-+    }
-+
-+    /**
-+     * Resolves the AOS clock format override against the system 12/24-hour value.
-+     *
-+     * @param systemValue what {@link android.text.format.DateFormat#is24HourFormat(Context)}
-+     *                    returned, used when no AOS override is set
-+     */
-+    public static boolean resolveUse24HourFormat(Context context, boolean systemValue) {
-+        switch (getLockClockFormat(context)) {
-+            case LOCK_CLOCK_24H:
-+                return true;
-+            case LOCK_CLOCK_12H:
-+                return false;
-+            case LOCK_CLOCK_SYSTEM:
-+            default:
-+                return systemValue;
-+        }
++    /** Returns the status bar metrics bitmask with unknown bits cleared. */
++    public static int getStatusMetricsMask(Context context) {
++        return getInt(context.getContentResolver(), AOS_STATUS_METRICS, 0)
++                & STATUS_METRICS_KNOWN_MASK;
 +    }
 +
 +    private static int getInt(ContentResolver resolver, String key, int defValue) {
@@ -601,10 +600,10 @@ index 1b1de2d..ee4460e 100644
                  // We should not return a Garbage Monitory Tile if the build is not Eng
 diff --git a/packages/SystemUI/src/com/android/systemui/qs/tiles/AosTile.java b/packages/SystemUI/src/com/android/systemui/qs/tiles/AosTile.java
 new file mode 100644
-index 0000000..372d5f1
+index 0000000..7abaec6
 --- /dev/null
 +++ b/packages/SystemUI/src/com/android/systemui/qs/tiles/AosTile.java
-@@ -0,0 +1,202 @@
+@@ -0,0 +1,209 @@
 +/*
 + * Copyright (C) 2025 The AOS Project
 + *
@@ -677,9 +676,16 @@ index 0000000..372d5f1
 +     * <p>Keep in sync with {@code apps/aos-control-center} ({@code applicationId} in
 +     * {@code build.gradle.kts}). A mismatch only degrades to the "not installed" toast.
 +     */
-+    public static final String AOS_CONTROL_CENTER_PACKAGE = "org.aos.controlcenter";
++    public static final String AOS_CONTROL_CENTER_PACKAGE = "dev.aos.controlcenter";
 +
-+    /** Optional {@code String} extra understood by the Control Center: which screen to open. */
++    /**
++     * Optional {@code String} extra understood by the Control Center's exported
++     * {@code dev.aos.controlcenter.MainActivity} (singleTop; it routes in onCreate and
++     * onNewIntent). Recognised values, case-insensitive:
++     * {@code panel}/{@code dashboard}/{@code main}, {@code cpu},
++     * {@code memory}/{@code bellek}/{@code ram}, {@code power}/{@code thermal}/{@code guc},
++     * {@code about}/{@code hakkinda}. Unknown or missing values fall back to the dashboard.
++     */
 +    public static final String EXTRA_SCREEN = "aos.screen";
 +    public static final String SCREEN_CPU = "cpu";
 +

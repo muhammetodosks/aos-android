@@ -61,11 +61,16 @@ Davranış:
 - Kutu **toggle değildir**: `state.value = false`, `state.state = Tile.STATE_ACTIVE`
   (metrik okunabiliyorsa) veya `STATE_UNAVAILABLE` (hiçbir düğüm okunamıyorsa).
 - Etiket: `AOS Control`; alt etiket: `schedutil · 1.2G/3.0G` biçiminde governor + zRAM.
-- Kısa basış → AOS Control Center (`org.aos.controlcenter`, `ACTION_MAIN` +
+- Kısa basış → AOS Control Center (`dev.aos.controlcenter`, `ACTION_MAIN` +
   `CATEGORY_LAUNCHER` + `setPackage`); uygulama yoksa toast.
-- Uzun basış → aynı uygulama, `aos.screen=cpu` extra'sı ile CPU ekranı.
+- Uzun basış → aynı uygulama, `aos.screen=cpu` extra'sı ile CPU ekranı
+  (`MainActivity` singleTop; onCreate + onNewIntent yönlendirir).
 - Görünürken 5 s'de bir `refreshState()`; `handleDestroy()` callback'leri temizler.
 - Tüm dosya okumaları tile'ın background looper'ında yapılır.
+
+`AOS_CONTROL_CENTER_PACKAGE = "dev.aos.controlcenter"` (app-eng ile teyit edildi).
+`aos.screen` değerleri: `panel|dashboard|main`, `cpu`, `memory|bellek|ram`,
+`power|thermal|guc`, `about|hakkinda`; bilinmeyen değer dashboard'a düşer.
 
 Neden `Android.bp` yok: `SystemUI-core` modülü `src/**/*.java` glob'u kullanıyor
 (`packages/SystemUI/Android.bp`), yeni `.java` dosyaları otomatik girer.
@@ -84,11 +89,15 @@ listesinin ilk N spec'ini (`quick_qs_panel_max_tiles`, varsayılan 6) render ede
 | `res/values/aos_strings.xml` | CPU/RAM biçimleri + içerik açıklaması |
 | `res/values/aos_dimens.xml` | **yeni** — `aos_status_metrics_text_size` (10sp) |
 
-- `Settings.System.AOS_STATUS_METRICS`: `0` kapalı (varsayılan), `1` CPU sıcaklığı
-  (`52°C`), `2` RAM baskısı (`RAM 63%`).
+- `Settings.System.AOS_STATUS_METRICS` **bitmask**: bit0 (`1`) CPU frekansı,
+  bit1 (`2`) RAM yüzdesi, bit2 (`4`) CPU sıcaklığı, bit3 (`8`) governor.
+  `0` = kapalı (varsayılan). Bilinmeyen bitler yok sayılır (ileriye dönük uyum).
+- Aynı anda en fazla `MAX_SEGMENTS = 3` segment gösterilir; öncelik sırası
+  termal → RAM → CPU frekansı → governor. Böylece dar durum çubuğu tüm alanı kaplamaz.
+  Örnek: `52°C RAM 63% 1.8GHz`.
 - Monospace font (değer değişirken genişlik zıplamasın), `@color/status_bar_clock_color`.
 - Dosya I/O `HandlerThread`'de; `TextView` yalnızca main thread'de güncellenir.
-- Metrik okunamıyorsa gösterge kendini gizler (yanlış/eski değer göstermez).
+- Seçili bitlerin hiçbiri okunamıyorsa gösterge kendini gizler ("n/a" göstermez).
 - `PhoneStatusBarView` **değişmedi**: layout'u fragment inflate ediyor, kontrol fragment'te.
 
 ### 0003 — Kilit ekranı saat formatı
@@ -98,11 +107,18 @@ listesinin ilk N spec'ini (`quick_qs_panel_max_tiles`, varsayılan 6) render ede
 | `src/com/android/keyguard/KeyguardClockSwitch.java` | `ContentObserver` (attach/detach) + `ClockController.getEvents().onTimeFormatChanged(...)` |
 | `customization/src/com/android/systemui/shared/clocks/AnimatableClockView.kt` | `refreshFormat(boolean)` içinde AOS override |
 
-- `Settings.System.AOS_LOCK_CLOCK_FORMAT` (string): `system` (varsayılan), `12h`, `24h`.
+- `Settings.System.AOS_LOCK_CLOCK_FORMAT` (string): bir `SimpleDateFormat` deseni
+  (`"HH:mm"`, `"hh:mm a"`, `"H:mm"` …). Boş/null → sistem 12/24h ayarı izlenir.
+- Desen `AnimatableClockView#aosClockFormatPattern()` içinde doğrulanır: en fazla 24
+  karakter, kontrol karakteri yok, `SimpleDateFormat` kurucusu hata vermemeli. Geçersiz
+  desen sessizce yok sayılır; aksi hâlde `DateFormat.format` her tick'te exception
+  fırlatıp SystemUI'ı düşürebilirdi.
+- Özel desen büyük saatte tek satır olarak render edilir (stock çift satır `HH\nmm`
+  geometrisi yerine); bu görsel bir tercih, derleme davranışını etkilemez.
 - `AnimatableClockView`, `SystemUICustomizationLib` içinde derlendiği için ana
   SystemUI modülüne bağımlı olamaz; bu yüzden anahtar string'i orada **bilinçli olarak
   tekrarlanır** (yorumda belirtildi). `AosSettings` ile senkron tutulmalı.
-- Üçüncü parti clock plugin'leri `onTimeFormatChanged`'i yok sayabilir.
+- Üçüncü parti clock plugin'leri `onTimeFormatChanged`'i yok sayabilir (desen uygulanmaz).
 - "Saati tamamen gizle" modu **bilinçli olarak yok**: görünürlük
   `KeyguardClockSwitch`'in animasyon state machine'inin kontrolünde.
 
@@ -112,12 +128,22 @@ listesinin ilk N spec'ini (`quick_qs_panel_max_tiles`, varsayılan 6) render ede
 
 | Anahtar | Tip | Değerler | Varsayılan | Tüketici |
 |---|---|---|---|---|
-| `aos_status_metrics` | int | 0 = kapalı, 1 = CPU °C, 2 = RAM % | 0 | `AosStatusMetricsController` |
-| `aos_lock_clock_format` | string | `system`, `12h`, `24h` | `system` (null) | `KeyguardClockSwitch`, `AnimatableClockView` |
+| `aos_status_metrics` | int bitmask | bit0=1 CPU frekansı, bit1=2 RAM %, bit2=4 CPU °C, bit3=8 governor; `0`=kapalı; bilinmeyen bitler yok sayılır | 0 | `AosStatusMetricsController` |
+| `aos_lock_clock_format` | string | `SimpleDateFormat` deseni (`HH:mm`, `hh:mm a` …), ≤24 karakter | boş → sistem 12/24h | `KeyguardClockSwitch` (tetik), `AnimatableClockView` (uygular/doğrular) |
 
 Bu adlar `patches/framework/` tarafındaki `Settings.System.AOS_*` sabitleriyle
 **birebir aynı** olmalıdır (framework yamasıyla aynı sözleşme). SystemUI tarafı
 literal string kullanır ki framework yaması olmadan da derlenebilsin.
+
+Framework sözleşmesindeki diğer iki anahtar bu yama setinde **tüketilmez**:
+
+- `aos_qs_layout` (String JSON array) — QS düzeni/AOS'a özel tile yerleşimi; ayrı iş.
+  Örnekteki `aos_cpu`/`aos_power` spec'leri bu yamalarda yok; buradaki tile spec'i
+  `aos_control`.
+- `aos_power_profile` (int) — güç profili; `aosd`/Control Center tarafının işi.
+
+`AosSettings` sınıfı bilinmeyen bitleri `STATUS_METRICS_KNOWN_MASK` ile temizler;
+ileride yeni segment eklenirse eski SystemUI çökmez, yeni biti yok sayar.
 
 ---
 
@@ -194,7 +220,7 @@ kullanın. `git format-patch` çıktısı `git am` ile de uygulanabilir.
    python3 scripts/check-patches.py
    ```
 
-   Sonuç: `3 ok, 0 failed`, `files=14 hunks=27 added=1016 removed=7`.
+   Sonuç: `3 ok, 0 failed`, `files=14 hunks=28 added=1078 removed=3`.
    Tam çıktı: `patches/systemui/CHECK-OUTPUT.txt`.
 
 2. **Gerçek ağaçta uygulama testi**: `lineage-20.0` dosyalarının pristine kopyası
@@ -221,7 +247,11 @@ kullanın. `git format-patch` çıktısı `git am` ile de uygulanabilir.
 | **QS varsayılanları** | `aos_control` ilk 6 QQS slotuna girer, `cameratoggle` düşer; mevcut kullanıcılarda `sysui_qs_tiles` kalıcı olduğu için kutu görünmez | `adb shell settings delete secure sysui_qs_tiles` ile sıfırla; cihaz overlay'inde `quick_settings_tiles_default` özelleştirilebilir |
 | **`QSFactoryImpl` constructor değişikliği** | Lineage'ın kendi yamalarıyla çakışabilir | Değişiklik tek ek parametre; `-3` ile çözülür |
 | **Kotlin'de anahtar tekrarı** | `AosSettings` ile senkron kayması | İki dosyada da "keep in sync" yorumu; CI'da grep tabanlı kontrol eklenebilir |
-| **Üçüncü parti saat plugin'i** | Format override uygulanmaz | `ClockEvents#onTimeFormatChanged` sözleşmesine uyan plugin'lerde çalışır |
+| **Saat deseni kötü/çok uzun** | Layout bozulması veya `DateFormat.format` exception'ı | Desen ≤24 karakter, kontrol karakteri yasak, `SimpleDateFormat` ile doğrulanır; geçersizse yok sayılır (stock format) |
+| **Özel saat deseni büyük saatte** | Çift satırlı stock geometri yerine tek satır | Görsel tercih; istenirse desende `\n` kullanılabilir (kontrol karakteri olduğu için reddedilir — bilinçli sınır) |
+| **Bitmask'te birden çok segment** | Dar ekranda gösterge genişler | `MAX_SEGMENTS=3` ve öncelik sırası (termal → RAM → CPU → governor); yeni bilinmeyen bitler yok sayılır |
+| **Control Center paketi/adı değişirse** | Kutu uygulamayı açamaz | `AOS_CONTROL_CENTER_PACKAGE = dev.aos.controlcenter`; `resolveActivity()` başarısızsa toast, çökme yok |
+| **Üçüncü parti saat plugin'i** | Format override uygulanmaz | `ClockEvents#onTimeFormatChanged` sözleşmesine uyan plugin'lerde tetiklenir; desen yalnızca `AnimatableClockView`'da uygulanır |
 | **Emülatör (x86_64)** | cpufreq/zram/thermal düğümleri yok | Tüm okumalar best-effort; kutu yine açılır, gösterge gizlenir. Smoke test bunu doğrular |
 | **Derlenmemiş kod** | API/derleme hatası olabilir | CI'da `m SystemUI`; hiçbir yerde "derlendi/çalışıyor" iddiası yok |
 
@@ -276,9 +306,10 @@ Beklenen: `out/target/product/*/system_ext/priv-app/SystemUI/SystemUI.apk`.
 Smoke test (emülatör):
 
 ```bash
-adb shell settings put system aos_lock_clock_format 24h      # kilit saati 24h
-adb shell settings put system aos_status_metrics 1           # saat yanında °C
-adb shell cmd statusbar expand-settings                      # AOS Control kutusu
+adb shell settings put system aos_lock_clock_format '"HH:mm"'  # kilit saati 24h deseni
+adb shell settings put system aos_status_metrics 4             # bit2 = sıcaklık (°C)
+adb shell settings put system aos_status_metrics 6             # bit1+bit2 = RAM % + °C
+adb shell cmd statusbar expand-settings                        # AOS Control kutusu
 adb shell dumpsys activity service com.android.systemui/.SystemUIService | grep -i aos
 logcat -s AosMetrics AosStatusMetrics Tile.AosTile
 ```
@@ -299,5 +330,5 @@ scripts/
 └── check-patches.py
 ```
 
-Toplam: 14 dosya bölümü, 27 hunk, +1016/−7 satır. Doğrulama çıktısı:
+Toplam: 14 dosya bölümü, 28 hunk, +1078/−3 satır. Doğrulama çıktısı:
 `CHECK-OUTPUT.txt`.

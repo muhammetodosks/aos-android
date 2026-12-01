@@ -9,8 +9,10 @@
 # Build status  : NOT COMPILED. Source-only patch; built in CI (README.md).
 #
 # Notes:
-#   Adds a GONE-by-default monospace TextView to the end side of the collapsed
-#   status bar. Settings.System.AOS_STATUS_METRICS: 0=off, 1=CPU temp, 2=RAM %.
+#   GONE-by-default monospace TextView on the end side of the collapsed status bar.
+#   Settings.System.AOS_STATUS_METRICS is a bitmask (unknown bits ignored):
+#   bit0 CPU frequency, bit1 RAM %, bit2 CPU temperature, bit3 governor.
+#   At most MAX_SEGMENTS=3 segments are rendered (thermal, RAM, CPU, governor order).
 #   Reads happen on a HandlerThread; the view is touched on the main thread only.
 #   PhoneStatusBarView is intentionally unchanged; the fragment is the controller.
 # =============================================================================
@@ -71,7 +73,7 @@ index 0000000..5e01c02
 +    <dimen name="aos_status_metrics_text_size">10sp</dimen>
 +</resources>
 diff --git a/packages/SystemUI/res/values/aos_strings.xml b/packages/SystemUI/res/values/aos_strings.xml
-index dfe3c1b..783106d 100644
+index dfe3c1b..530c712 100644
 --- a/packages/SystemUI/res/values/aos_strings.xml
 +++ b/packages/SystemUI/res/values/aos_strings.xml
 @@ -22,4 +22,9 @@
@@ -80,16 +82,16 @@ index dfe3c1b..783106d 100644
      <string name="aos_qs_tile_app_missing">AOS Control Center is not installed</string>
 +
 +    <!-- Optional status bar metrics indicator -->
-+    <string name="aos_status_metrics_cpu_temp">%1$d\u00B0C</string>
++    <string name="aos_status_metrics_temperature">%1$d\u00B0C</string>
 +    <string name="aos_status_metrics_ram">RAM %1$d%%</string>
 +    <string name="aos_status_metrics_description">AOS system metric</string>
  </resources>
 diff --git a/packages/SystemUI/src/com/android/systemui/aos/AosStatusMetricsController.java b/packages/SystemUI/src/com/android/systemui/aos/AosStatusMetricsController.java
 new file mode 100644
-index 0000000..b16e3c8
+index 0000000..cd9bf70
 --- /dev/null
 +++ b/packages/SystemUI/src/com/android/systemui/aos/AosStatusMetricsController.java
-@@ -0,0 +1,162 @@
+@@ -0,0 +1,195 @@
 +/*
 + * Copyright (C) 2025 The AOS Project
 + *
@@ -114,11 +116,15 @@ index 0000000..b16e3c8
 +import android.os.HandlerThread;
 +import android.os.Looper;
 +import android.provider.Settings;
++import android.text.TextUtils;
 +import android.util.Log;
 +import android.view.View;
 +import android.widget.TextView;
 +
 +import com.android.systemui.R;
++
++import java.util.ArrayList;
++import java.util.List;
 +
 +/**
 + * Drives the optional AOS metrics indicator in the collapsed status bar.
@@ -139,6 +145,13 @@ index 0000000..b16e3c8
 +
 +    /** How often the indicator re-reads the kernel metric while it is visible. */
 +    private static final long UPDATE_INTERVAL_MS = 10_000L;
++
++    /**
++     * Upper bound on the number of segments rendered at once. The setting is a bitmask, so a
++     * user can enable all four segments; the collapsed status bar is narrow, therefore the
++     * lowest-priority segments are dropped instead of letting the indicator eat the whole bar.
++     */
++    public static final int MAX_SEGMENTS = 3;
 +
 +    private final Context mContext;
 +    private final TextView mView;
@@ -218,25 +231,46 @@ index 0000000..b16e3c8
 +    }
 +
 +    private void updateNow() {
-+        final int mode = AosSettings.getStatusMetricsMode(mContext);
-+        if (mode == AosSettings.STATUS_METRICS_OFF) {
-+            postText(null);
++        final int mask = AosSettings.getStatusMetricsMask(mContext);
++        if (mask == 0) {
++            postText(null, null);
 +            return;
 +        }
 +
 +        AosMetricsProvider.Snapshot snapshot = mMetrics.snapshot();
-+        String text = null;
-+        if (mode == AosSettings.STATUS_METRICS_CPU_TEMP && snapshot.hasTemperature()) {
-+            text = mContext.getString(R.string.aos_status_metrics_cpu_temp, snapshot.cpuTempC);
-+        } else if (mode == AosSettings.STATUS_METRICS_RAM_PRESSURE
-+                && snapshot.ramPressurePercent >= 0) {
-+            text = mContext.getString(R.string.aos_status_metrics_ram, snapshot.ramPressurePercent);
++        List<String> parts = new ArrayList<>(4);
++
++        // Priority order: thermal > RAM > CPU frequency > governor. The first
++        // MAX_SEGMENTS readable segments are rendered, joined by a single space.
++        if ((mask & AosSettings.STATUS_METRICS_THERMAL) != 0 && snapshot.hasTemperature()) {
++            parts.add(mContext.getString(R.string.aos_status_metrics_temperature,
++                    snapshot.cpuTempC));
 +        }
-+        // When the selected metric is unreadable, text stays null and the view is hidden.
-+        postText(text);
++        if ((mask & AosSettings.STATUS_METRICS_RAM_PRESSURE) != 0
++                && snapshot.ramPressurePercent >= 0) {
++            parts.add(mContext.getString(R.string.aos_status_metrics_ram,
++                    snapshot.ramPressurePercent));
++        }
++        if ((mask & AosSettings.STATUS_METRICS_CPU_FREQ) != 0 && snapshot.cpuFreqKhz > 0) {
++            parts.add(AosMetricsProvider.formatFrequencyCompact(snapshot.cpuFreqKhz));
++        }
++        if ((mask & AosSettings.STATUS_METRICS_GOVERNOR) != 0 && snapshot.hasCpuGovernor()) {
++            parts.add(snapshot.governor);
++        }
++
++        if (parts.isEmpty()) {
++            // None of the selected metrics is readable (for example on the emulator, which
++            // has no thermal zones or cpufreq nodes): stay hidden instead of showing "n/a".
++            postText(null, null);
++            return;
++        }
++        if (parts.size() > MAX_SEGMENTS) {
++            parts = new ArrayList<>(parts.subList(0, MAX_SEGMENTS));
++        }
++        postText(TextUtils.join(" ", parts), TextUtils.join(", ", parts));
 +    }
 +
-+    private void postText(final String text) {
++    private void postText(final String text, final String description) {
 +        mMainHandler.post(() -> {
 +            if (!mStarted) {
 +                return;
@@ -247,7 +281,8 @@ index 0000000..b16e3c8
 +            }
 +            mView.setText(text);
 +            mView.setContentDescription(
-+                    mContext.getString(R.string.aos_status_metrics_description) + ": " + text);
++                    mContext.getString(R.string.aos_status_metrics_description) + ": "
++                            + (description != null ? description : text));
 +            mView.setVisibility(View.VISIBLE);
 +        });
 +    }

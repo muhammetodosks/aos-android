@@ -9,16 +9,17 @@
 # Build status  : NOT COMPILED. Source-only patch; built in CI (README.md).
 #
 # Notes:
-#   Settings.System.AOS_LOCK_CLOCK_FORMAT forces 12h/24h (or system default) for
-#   the keyguard clock. KeyguardClockSwitch observes the key while attached and
-#   calls ClockController.getEvents().onTimeFormatChanged(); AnimatableClockView
-#   (inside SystemUICustomizationLib) re-applies it on every format refresh.
-#   The key string is duplicated in the Kotlin module on purpose: that module
-#   cannot depend on the main SystemUI module.
+#   Settings.System.AOS_LOCK_CLOCK_FORMAT is a SimpleDateFormat pattern ("HH:mm",
+#   "hh:mm a"); empty/null keeps the system 12/24h format. KeyguardClockSwitch
+#   observes the key while attached and triggers ClockController.getEvents()
+#   .onTimeFormatChanged(); AnimatableClockView applies the pattern and validates
+#   it (<=24 chars, no control characters, must construct a SimpleDateFormat) so a
+#   bad value cannot make refreshTime() throw. The key string is duplicated in the
+#   Kotlin module on purpose: SystemUICustomizationLib cannot depend on SystemUI.
 # =============================================================================
 
 diff --git a/packages/SystemUI/customization/src/com/android/systemui/shared/clocks/AnimatableClockView.kt b/packages/SystemUI/customization/src/com/android/systemui/shared/clocks/AnimatableClockView.kt
-index 86bd5f2..f941baa 100644
+index 86bd5f2..472da69 100644
 --- a/packages/SystemUI/customization/src/com/android/systemui/shared/clocks/AnimatableClockView.kt
 +++ b/packages/SystemUI/customization/src/com/android/systemui/shared/clocks/AnimatableClockView.kt
 @@ -23,6 +23,7 @@ import android.annotation.SuppressLint
@@ -29,66 +30,90 @@ index 86bd5f2..f941baa 100644
  import android.text.Layout
  import android.text.TextUtils
  import android.text.format.DateFormat
-@@ -447,11 +448,12 @@ class AnimatableClockView @JvmOverloads constructor(
-     fun refreshFormat() = refreshFormat(DateFormat.is24HourFormat(context))
+@@ -37,6 +38,7 @@ import com.android.systemui.customization.R
+ import com.android.systemui.plugins.log.LogBuffer
+ import com.android.systemui.plugins.log.LogLevel.DEBUG
+ import java.io.PrintWriter
++import java.text.SimpleDateFormat
+ import java.util.Calendar
+ import java.util.Locale
+ import java.util.TimeZone
+@@ -448,6 +450,21 @@ class AnimatableClockView @JvmOverloads constructor(
      fun refreshFormat(use24HourFormat: Boolean) {
          Patterns.update(context)
-+        val use24Hour = resolveAosUse24HourFormat(use24HourFormat)
  
++        // AOS: a non-empty Settings.System.AOS_LOCK_CLOCK_FORMAT replaces the locale-derived
++        // pattern with the user's SimpleDateFormat pattern. Invalid or oversized patterns are
++        // ignored (aosClockFormatPattern() returns null) and the stock behaviour is kept.
++        val aosPattern = aosClockFormatPattern()
++        if (aosPattern != null) {
++            format = aosPattern
++            descFormat = aosPattern
++            logBuffer?.log(TAG, DEBUG,
++                    { str1 = aosPattern },
++                    { "refreshFormat AOS pattern=$str1" }
++            )
++            refreshTime()
++            return
++        }
++
          format = when {
--            isSingleLineInternal && use24HourFormat -> Patterns.sClockView24
--            !isSingleLineInternal && use24HourFormat -> DOUBLE_LINE_FORMAT_24_HOUR
--            isSingleLineInternal && !use24HourFormat -> Patterns.sClockView12
-+            isSingleLineInternal && use24Hour -> Patterns.sClockView24
-+            !isSingleLineInternal && use24Hour -> DOUBLE_LINE_FORMAT_24_HOUR
-+            isSingleLineInternal && !use24Hour -> Patterns.sClockView12
-             else -> DOUBLE_LINE_FORMAT_12_HOUR
-         }
-         logBuffer?.log(TAG, DEBUG,
-@@ -459,10 +461,31 @@ class AnimatableClockView @JvmOverloads constructor(
-                 { "refreshFormat format=$str1" }
-         )
- 
--        descFormat = if (use24HourFormat) Patterns.sClockView24 else Patterns.sClockView12
-+        descFormat = if (use24Hour) Patterns.sClockView24 else Patterns.sClockView12
+             isSingleLineInternal && use24HourFormat -> Patterns.sClockView24
+             !isSingleLineInternal && use24HourFormat -> DOUBLE_LINE_FORMAT_24_HOUR
+@@ -463,6 +480,40 @@ class AnimatableClockView @JvmOverloads constructor(
          refreshTime()
      }
  
 +    /**
-+     * AOS: `Settings.System.AOS_LOCK_CLOCK_FORMAT` can force the lock clock to 12h/24h
-+     * independently of the system 12/24-hour setting.
++     * AOS: parses `Settings.System.AOS_LOCK_CLOCK_FORMAT` into a usable clock pattern.
 +     *
-+     * This module (SystemUICustomizationLib) is compiled before, and cannot depend on, the main
-+     * SystemUI module, so the key string is duplicated here. Keep it in sync with
-+     * `com.android.systemui.aos.AosSettings.AOS_LOCK_CLOCK_FORMAT`
-+     * (patches/systemui/0001-*).
++     * Returns null when the key is unset/empty, longer than [AOS_CLOCK_PATTERN_MAX_LENGTH],
++     * contains control characters, or is not a valid [SimpleDateFormat] pattern. Rejecting
++     * invalid input here is important: an unchecked pattern would make `DateFormat.format`
++     * throw from `refreshTime()` on every tick and could take SystemUI down.
++     *
++     * This module (SystemUICustomizationLib) is compiled before, and cannot depend on, the
++     * main SystemUI module, so the key string is duplicated here. Keep it in sync with
++     * `com.android.systemui.aos.AosSettings.AOS_LOCK_CLOCK_FORMAT` (patches/systemui/0001-*).
 +     */
-+    private fun resolveAosUse24HourFormat(systemValue: Boolean): Boolean {
-+        return try {
-+            when (Settings.System.getString(context.contentResolver, AOS_LOCK_CLOCK_FORMAT)) {
-+                "24h" -> true
-+                "12h" -> false
-+                else -> systemValue
-+            }
++    private fun aosClockFormatPattern(): String? {
++        val raw = try {
++            Settings.System.getString(context.contentResolver, AOS_LOCK_CLOCK_FORMAT)
 +        } catch (e: Exception) {
-+            systemValue
++            return null
++        }
++        val pattern = raw?.trim().orEmpty()
++        if (pattern.isEmpty() || pattern.length > AOS_CLOCK_PATTERN_MAX_LENGTH) {
++            return null
++        }
++        if (pattern.any { it.code < 0x20 }) {
++            return null
++        }
++        return try {
++            // Constructing the formatter validates the pattern (throws IllegalArgumentException).
++            SimpleDateFormat(pattern, Locale.getDefault())
++            pattern
++        } catch (e: IllegalArgumentException) {
++            null
 +        }
 +    }
 +
      fun dump(pw: PrintWriter) {
          pw.println("$this")
          pw.println("    alpha=$alpha")
-@@ -630,6 +653,8 @@ class AnimatableClockView @JvmOverloads constructor(
+@@ -630,6 +681,10 @@ class AnimatableClockView @JvmOverloads constructor(
          const val ANIMATION_DURATION_FOLD_TO_AOD: Int = 600
          private const val DOUBLE_LINE_FORMAT_12_HOUR = "hh\nmm"
          private const val DOUBLE_LINE_FORMAT_24_HOUR = "HH\nmm"
 +        // Keep in sync with com.android.systemui.aos.AosSettings.AOS_LOCK_CLOCK_FORMAT.
 +        private const val AOS_LOCK_CLOCK_FORMAT = "aos_lock_clock_format"
++        // Longest accepted AOS clock pattern; longer values are ignored to protect layout.
++        private const val AOS_CLOCK_PATTERN_MAX_LENGTH = 24
          private const val DOZE_ANIM_DURATION: Long = 300
          private const val APPEAR_ANIM_DURATION: Long = 350
          private const val CHARGE_ANIM_DURATION_PHASE_0: Long = 500
 diff --git a/packages/SystemUI/src/com/android/keyguard/KeyguardClockSwitch.java b/packages/SystemUI/src/com/android/keyguard/KeyguardClockSwitch.java
-index 2bd589d..91b4320 100644
+index 2bd589d..317b2f7 100644
 --- a/packages/SystemUI/src/com/android/keyguard/KeyguardClockSwitch.java
 +++ b/packages/SystemUI/src/com/android/keyguard/KeyguardClockSwitch.java
 @@ -8,7 +8,12 @@ import android.animation.AnimatorSet;
@@ -132,7 +157,7 @@ index 2bd589d..91b4320 100644
      public KeyguardClockSwitch(Context context, AttributeSet attrs) {
          super(context, attrs);
      }
-@@ -161,6 +180,50 @@ public class KeyguardClockSwitch extends RelativeLayout {
+@@ -161,6 +180,49 @@ public class KeyguardClockSwitch extends RelativeLayout {
          mSmallClockFrame.addView(clock.getSmallClock().getView());
          mLargeClockFrame.addView(clock.getLargeClock().getView());
          updateClockTargetRegions();
@@ -167,19 +192,18 @@ index 2bd589d..91b4320 100644
 +    }
 +
 +    /**
-+     * AOS: pushes the resolved 12/24-hour format into the active clock plugin.
++     * AOS: triggers a clock format refresh so the active clock plugin re-reads
++     * {@link AosSettings#AOS_LOCK_CLOCK_FORMAT}.
 +     *
-+     * <p>{@code AnimatableClockView} additionally consults the same setting when it renders, so
-+     * this call only needs to trigger a format refresh; it cannot force a format on a third-party
-+     * clock plugin that ignores the {@code ClockEvents#onTimeFormatChanged} callback.
++     * <p>The pattern itself is applied (and validated) inside {@code AnimatableClockView}; this
++     * hook only supplies the system 12/24-hour fallback value and also covers clock plugins that
++     * implement the {@code ClockEvents#onTimeFormatChanged} contract without knowing about AOS.
 +     */
 +    private void applyAosClockFormat() {
 +        if (mClock == null) {
 +            return;
 +        }
-+        boolean use24HourFormat = AosSettings.resolveUse24HourFormat(
-+                mContext, DateFormat.is24HourFormat(mContext));
-+        mClock.getEvents().onTimeFormatChanged(use24HourFormat);
++        mClock.getEvents().onTimeFormatChanged(DateFormat.is24HourFormat(mContext));
      }
  
      void updateClockTargetRegions() {
