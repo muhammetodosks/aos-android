@@ -32,7 +32,10 @@ class PowerActivity : BaseActivity() {
         section("Termal bölgeler (/sys/class/thermal)")
         val zones = PowerMetrics.thermalZones()
         if (zones.isEmpty()) {
-            row("/sys/class/thermal", SysFs.NO_ACCESS)
+            row(
+                "/sys/class/thermal",
+                if (SysFs.isDir("/sys/class/thermal")) SysFs.NO_ACCESS else "yok"
+            )
         } else {
             for (zone in zones) {
                 val label = zone.type ?: zone.name
@@ -43,7 +46,10 @@ class PowerActivity : BaseActivity() {
         section("Güç kaynakları (/sys/class/power_supply)")
         val supplies = PowerMetrics.powerSupplies()
         if (supplies.isEmpty()) {
-            row("/sys/class/power_supply", SysFs.NO_ACCESS)
+            row(
+                "/sys/class/power_supply",
+                if (SysFs.isDir("/sys/class/power_supply")) SysFs.NO_ACCESS else "yok"
+            )
         } else {
             for (supply in supplies) {
                 val parts = listOfNotNull(

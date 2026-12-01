@@ -18,8 +18,11 @@ object Fmt {
         }
     }
 
-    fun mhz(khz: Long?): String = if (khz == null) SysFs.NO_ACCESS
-    else String.format(Locale.US, "%d MHz", khz / 1000L)
+    fun mhz(khz: Long?): String = when {
+        khz == null -> SysFs.NO_ACCESS
+        khz >= 1000L -> String.format(Locale.US, "%d MHz", khz / 1000L)
+        else -> String.format(Locale.US, "%d kHz", khz) // emulator/sysfs placeholder
+    }
 
     fun celsiusMilli(milli: Long?): String =
         if (milli == null || milli <= -1000L) SysFs.NO_ACCESS

@@ -28,7 +28,11 @@ class MemoryActivity : BaseActivity() {
         section("zRAM")
         val zram = MemMetrics.zram()
         if (zram.devices.isEmpty()) {
-            row("zram aygıtı", "yok")
+            if (SysFs.read("/proc/swaps") == null) {
+                row("/proc/swaps", SysFs.NO_ACCESS)
+            } else {
+                row("zram aygıtı", "yok")
+            }
         } else {
             for (device in zram.devices) {
                 row(

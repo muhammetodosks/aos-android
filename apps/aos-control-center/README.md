@@ -136,8 +136,8 @@ Observed on the reference build (clean build via `scripts/build-app.sh --clean`,
 then republished with `scripts/build-app.sh`):
 
 ```
-releases/AOS-Control-Center.apk  2438095 bytes
-sha256 19b3d4db0c7d0c7d9cf9ce15864f43574e2db26bc0821e7c69542f9db5e08a3c
+releases/AOS-Control-Center.apk  2478028 bytes
+sha256 d4b09425cbb20260b20a50ffe948a9127b29f0c119f20dd90323e48f4ad3357d
 package: name='dev.aos.controlcenter' versionCode='1' versionName='0.1.0'
 sdkVersion:'30'
 targetSdkVersion:'34'
@@ -145,14 +145,19 @@ launchable-activity: name='dev.aos.controlcenter.MainActivity'
 apksigner verify: signature OK (Android Debug)
 ```
 
+Runtime verification (install, launch, all five screens, fallbacks) is recorded
+in `EVIDENCE.md` with screenshots under `evidence/`.
+
 `dexdump` confirms `Ldev/aos/controlcenter/IAosService;`, the four screen
 activities and the `core`/`aosd` packages are inside the APK.
 
 ## Limitations
 
-- Not yet runtime-tested on a device/emulator (no adb device was attached during
-  the build). The APK is signed with the debug key and passes `apksigner verify`.
-- On stock Android, some `cpufreq`/`thermal` nodes may be blocked by SELinux for
-  unprivileged apps; the UI then shows "erişim yok". Making all nodes readable is
-  an AOS sepolicy/device-tree task, not an app task.
+- Runtime-tested on the `aos_dev` API 30 (x86_64, ranchu) emulator only; no
+  physical device was attached.
+- On stock Android, some `cpufreq`/`thermal`/`power_supply` nodes are blocked by
+  SELinux for unprivileged apps; the UI then shows "erişim yok". Making those
+  nodes readable is an AOS sepolicy/device-tree task, not an app task.
 - Release signing/proguard are intentionally not configured yet.
+- The `aosd` binder path has only been exercised in the "service absent" case;
+  the daemon itself does not exist yet.
