@@ -1,5 +1,6 @@
 package dev.aos.controlcenter
 
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.widget.TextView
@@ -21,6 +22,33 @@ class MainActivity : BaseActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         client = AosServiceClient(applicationContext)
+        if (savedInstanceState == null) {
+            routeFromIntent(intent)
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        routeFromIntent(intent)
+    }
+
+    /**
+     * Deep-link helper for the SystemUI "AOS Control" QS tile:
+     * `--es aos.screen cpu` opens the CPU screen, and so on. Unknown values are
+     * ignored, so an older/newer tile can never crash the app.
+     */
+    private fun routeFromIntent(intent: Intent?) {
+        val screen = intent?.getStringExtra(EXTRA_SCREEN)?.trim()?.lowercase() ?: return
+        val target = when (screen) {
+            "panel", "dashboard", "main" -> null
+            "cpu" -> CpuActivity::class.java
+            "memory", "bellek", "ram" -> MemoryActivity::class.java
+            "power", "thermal", "guc", "güç" -> PowerActivity::class.java
+            "about", "hakkinda", "hakkında" -> AboutActivity::class.java
+            else -> null
+        } ?: return
+        startActivity(Intent(this, target).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP))
     }
 
     override fun onStart() {
@@ -77,5 +105,20 @@ class MainActivity : BaseActivity() {
             note("aosd bulunamadı; metrikler doğrudan /proc ve /sys dosyalarından okunuyor.")
         }
         note("Değerler her ekran açılışında ve 'Yenile' ile yeniden okunur.")
+    }
+
+    companion object {
+        /**
+         * Optional string extra for launcher-style starts (SystemUI QS tile):
+         * "aos.screen" = panel | cpu | memory | power | about.
+         * Unknown values are ignored.
+         */
+        const val EXTRA_SCREEN = "aos.screen"
+
+        const val SCREEN_PANEL = "panel"
+        const val SCREEN_CPU = "cpu"
+        const val SCREEN_MEMORY = "memory"
+        const val SCREEN_POWER = "power"
+        const val SCREEN_ABOUT = "about"
     }
 }

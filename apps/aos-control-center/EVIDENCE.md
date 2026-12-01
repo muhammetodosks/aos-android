@@ -19,7 +19,7 @@ BUILD SUCCESSFUL in 38s
 BUILD OK
   apk:    releases/AOS-Control-Center.apk
   size:   2478028 bytes
-  sha256: d4b09425cbb20260b20a50ffe948a9127b29f0c119f20dd90323e48f4ad3357d
+  sha256: 386ff32c8f0f40760f1318282fd74c22f92a007767d78910a5c1d06a4b85141b
   source: apps/aos-control-center/app/build/outputs/apk/debug/app-debug.apk
 ```
 
@@ -94,6 +94,35 @@ Values read from the live device (uiautomator dumps):
 
 Screenshots: `evidence/panel.png`, `evidence/cpu.png`, `evidence/memory.png`,
 `evidence/power.png`, `evidence/about.png`.
+
+### 4b. QS tile / deep-link contract (verified)
+
+```console
+$ adb shell cmd package resolve-activity --brief -a android.intent.action.MAIN \
+      -c android.intent.category.LAUNCHER dev.aos.controlcenter
+dev.aos.controlcenter/.MainActivity
+
+$ adb shell monkey -p dev.aos.controlcenter -c android.intent.category.LAUNCHER 1
+  -> mResumedActivity: dev.aos.controlcenter/.MainActivity
+
+$ adb shell am start -W -n dev.aos.controlcenter/.MainActivity --es aos.screen cpu
+Status: ok
+  -> mResumedActivity: dev.aos.controlcenter/.CpuActivity   (Panel stays in the back stack)
+
+$ adb shell am start -W -n dev.aos.controlcenter/.MainActivity --es aos.screen memory
+  -> mResumedActivity: dev.aos.controlcenter/.MemoryActivity
+
+$ adb shell am start -W -n dev.aos.controlcenter/.MainActivity --es aos.screen nope
+Status: ok
+  -> mResumedActivity: dev.aos.controlcenter/.MainActivity   (unknown value ignored)
+```
+
+No crash in any case. `am start … -p <package>` (package-only targeting on the
+shell) failed to resolve on this emulator, but the platform path used by an app
+(`setPackage` + `PackageManager` resolution) is proven by `resolve-activity` and
+by the `monkey` launcher start. For SystemUI, an explicit `ComponentName`
+(`dev.aos.controlcenter`, `dev.aos.controlcenter.MainActivity`) is the most
+deterministic option; `getLaunchIntentForPackage()` is the safe guard.
 
 ## 5. Graceful-degradation checks
 

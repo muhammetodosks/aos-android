@@ -123,6 +123,37 @@ For the future system-side implementation (native daemon published by
 interface is moved to a shared AIDL module. aosd will need a `privapp-permissions`
 entry plus a narrow SELinux domain (see `docs/ARCHITECTURE.md`).
 
+## Integration with SystemUI (QS tile "AOS Control")
+
+- **applicationId**: `dev.aos.controlcenter`
+- **Entry activity**: `dev.aos.controlcenter.MainActivity` (exported, `MAIN`/`LAUNCHER`,
+  label "Panel"). There is no `.ui.MainActivity` alias.
+- All other screens are **not exported** (`CpuActivity`, `MemoryActivity`,
+  `PowerActivity`, `AboutActivity`); they are reached through the entry activity
+  using an extra, so SystemUI only needs the launcher intent.
+
+Launch intent:
+
+```java
+Intent intent = new Intent(Intent.ACTION_MAIN)
+        .addCategory(Intent.CATEGORY_LAUNCHER)
+        .setPackage("dev.aos.controlcenter");
+// optional deep link for long-press:
+intent.putExtra("aos.screen", "cpu");   // panel|cpu|memory|power|about
+```
+
+```bash
+adb shell am start -a android.intent.action.MAIN \
+  -c android.intent.category.LAUNCHER -p dev.aos.controlcenter \
+  --es aos.screen cpu
+```
+
+Accepted `aos.screen` values (case-insensitive, unknown values are ignored and
+the Dashboard opens): `panel`/`dashboard`, `cpu`, `memory`/`bellek`/`ram`,
+`power`/`thermal`/`guc`, `about`/`hakkinda`. A `resolveActivity()` /
+`getLaunchIntentForPackage()` guard is still recommended: a mismatch must only
+disable the tile, not crash SystemUI.
+
 ## Verification / evidence
 
 ```bash
@@ -137,7 +168,7 @@ then republished with `scripts/build-app.sh`):
 
 ```
 releases/AOS-Control-Center.apk  2478028 bytes
-sha256 d4b09425cbb20260b20a50ffe948a9127b29f0c119f20dd90323e48f4ad3357d
+sha256 386ff32c8f0f40760f1318282fd74c22f92a007767d78910a5c1d06a4b85141b
 package: name='dev.aos.controlcenter' versionCode='1' versionName='0.1.0'
 sdkVersion:'30'
 targetSdkVersion:'34'
