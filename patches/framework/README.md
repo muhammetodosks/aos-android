@@ -43,7 +43,7 @@ frameworks/base/services/core/Android.bp
 | # | File | Touches | Purpose |
 |---|---|---|---|
 | 0001 | `0001-power-manager-aos-power-profiles.patch` | `services/core/java/com/android/server/power/PowerManagerService.java`, new `.../power/AosPowerProfileController.java` | Profile → governor mapping, `Settings.System.AOS_POWER_PROFILE` observer, `dumpsys power` section |
-| 0002 | `0002-settings-aos-keys.patch` | `core/java/android/provider/Settings.java` | `AOS_POWER_PROFILE`, `AOS_STATUS_METRICS`, `AOS_LOCK_CLOCK_FORMAT`, `AOS_QS_LAYOUT` + value constants |
+| 0002 | `0002-settings-aos-keys.patch` | `core/java/android/provider/Settings.java` | `AOS_POWER_PROFILE`, `AOS_STATUS_METRICS`, `AOS_LOCK_CLOCK_FORMAT`, `AOS_QS_LAYOUT` + value constants + `PUBLIC_SETTINGS` allowlist |
 | 0003 | `0003-am-dumpsys-aos.patch` | `services/core/java/com/android/server/am/ActivityManagerService.java` | `dumpsys activity aos`: AOS settings, background-process visibility, memory pressure |
 | 0004 | `0004-services-core-android-bp.patch` | `services/core/Android.bp` | explicit `aos-services-sources` filegroup |
 
@@ -88,6 +88,25 @@ Invalid/unknown values never crash the framework:
 * unknown `aos_status_metrics` bits and unknown QS tiles are ignored by design; SystemUI caps metrics at 3 segments.
 * an unparsable clock pattern is rejected by SystemUI (validation above) and
   falls back to the system format; the framework stores it verbatim.
+
+### Write path (`PUBLIC_SETTINGS`)
+
+`WRITE_SETTINGS` alone is **not** enough for a non-privileged app targeting
+API > 22. `SettingsProvider.enforceRestrictedSystemSettingsMutationForCallingPackage()`
+rejects mutations of `Settings.System` keys that are not in
+`Settings.System.PUBLIC_SETTINGS`:
+
+```
+java.lang.IllegalArgumentException: You cannot keep your settings in the secure settings.
+  at SettingsProvider.warnOrThrowForUndesiredSecureSettingsMutationForTargetSdk
+```
+
+System, root and shell UIDs are exempt, which is why `adb shell settings put …`
+appears to work while the Control Center's write does not. Patch 0002 **adds all
+four AOS keys to `PUBLIC_SETTINGS`**, so the Control Center can persist them after
+the framework image is rebuilt. No app change is needed (the app already uses the
+literal key strings). Apply 0002 before testing app writes; a device without it
+will read the keys fine but reject every mutation from a normal app UID.
 
 ### Governor contract (native helper)
 
@@ -266,7 +285,8 @@ and built in CI. “Boot-critical” means the device may not reach the launcher
 | 6 | Helper hangs | 2 s worker-thread blocking only | broken `aosd` | `Process.waitFor(2000ms)` + `destroyForcibly()`; main looper untouched | No |
 | 7 | `dumpsys activity aos` throws | dumpsys call fails; in the worst case an uncaught exception in a system_server binder thread | malformed settings / unexpected process state | all reads use null-safe `Settings` accessors and `MemoryInfo`; no parsing, no casts | No (dumpsys only) |
 | 8 | Lock inversion `AMS lock → mProcLock` | system_server deadlock | new code taking `mProcLock` while AMS lock held in a non-standard order | uses the same order as the surrounding dump code (`synchronized (this)` then `mProcLock`) | **Yes** (low likelihood) |
-| 9 | `AOS_POWER_PROFILE` writable by any app with `WRITE_SETTINGS` | battery drain / thermal load from performance governor | third-party app writing the key | framework validates the range; downgrade risk only; restrict with a signature permission if AOS ships to untrusted users | No |
+| 9 | `AOS_POWER_PROFILE` writable by any app with `WRITE_SETTINGS` (the keys are in `PUBLIC_SETTINGS`) | battery drain / thermal load from performance governor; settings tampering | third-party app writing the key | intended for the Control Center; framework validates the range; use a signature permission instead of `PUBLIC_SETTINGS` only if AOS ships to untrusted users (would also require a SettingsProvider change) | No |
+| 12 | AOS keys missing from `PUBLIC_SETTINGS` | Control Center reads work, all writes rejected (`IllegalArgumentException`), no crash | patch 0002 not applied, or applied while another Settings.java change reverted the allowlist | apply all of 0002; verify with `adb shell settings get system aos_power_profile` after an app write; the app degrades gracefully with a Toast | No |
 | 10 | Multi-user profile confusion | profile read from the current user, another user sees a different profile | `UserHandle.USER_CURRENT` read | documented; single-user emulator/phone is unaffected; make it a global key if per-device behaviour is required | No |
 | 11 | Context drift on OS upgrade | patch fails to apply in the build pipeline | Lineage rebase changes surrounding lines | `verify-framework-patches.py --tree ... --cumulative` in CI; regenerate on the new revision | No (build only) |
 

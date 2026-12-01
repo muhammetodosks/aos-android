@@ -1,5 +1,5 @@
 AOS framework patch verification
-date: 2026-12-01T20:44:33Z
+date: 2026-12-01T20:46:29Z
 host: Linux 7.0.0-44-generic x86_64
 constraints: no AOSP build on this host (7.7 GiB RAM / 4 threads); CI build required
 tool: python 3.12.3, git version 2.43.0
@@ -10,14 +10,14 @@ LineageOS lineage-21.0 : /tmp/aos-lineage (fresh, fetched from LineageOS/android
 
 == patch hashes ==
 0e50774f6be8bb5890462402daa56bf27b1afb241049fa6d9ffb9d6784b2cdd0  patches/framework/0001-power-manager-aos-power-profiles.patch
-4ade1bd77db7f4c189e3968136186f099100513f39813c37fd49bc68c4722235  patches/framework/0002-settings-aos-keys.patch
+e30c85dd4091a2e1044aef3744697c240568087edba5dc87ebc330be7a2ba0a9  patches/framework/0002-settings-aos-keys.patch
 1951a1f029f24d9a4925145a80bf6a502eeab8872e9f66568ec561f454be3a7e  patches/framework/0003-am-dumpsys-aos.patch
 f62be64adcea0a5747dffd53f4311821746ed6dd2b68bd1d48a5d0a31b4ed5b0  patches/framework/0004-services-core-android-bp.patch
 
 == verify against AOSP android-14.0.0_r1 ==
 AOS framework patch syntax check: 4 patch(es) in /home/mami/.local/share/opencode/worktree/786925/ensemble-steady-orbit-aos-team#ng07uo-framework-eng/patches/framework
   [OK  ] 0001-power-manager-aos-power-profiles.patch: files=2 hunks=5 +255/-0
-  [OK  ] 0002-settings-aos-keys.patch: files=1 hunks=1 +112/-0
+  [OK  ] 0002-settings-aos-keys.patch: files=1 hunks=2 +126/-0
   [OK  ] 0003-am-dumpsys-aos.patch: files=1 hunks=2 +74/-0
   [OK  ] 0004-services-core-android-bp.patch: files=1 hunks=1 +17/-0
 Dry-run git apply --check against /tmp/aos-aosp14
@@ -31,7 +31,7 @@ RESULT: OK (diff syntax valid; this is NOT a compilation check)
 == verify against LineageOS 21 (lineage-21.0) ==
 AOS framework patch syntax check: 4 patch(es) in /home/mami/.local/share/opencode/worktree/786925/ensemble-steady-orbit-aos-team#ng07uo-framework-eng/patches/framework
   [OK  ] 0001-power-manager-aos-power-profiles.patch: files=2 hunks=5 +255/-0
-  [OK  ] 0002-settings-aos-keys.patch: files=1 hunks=1 +112/-0
+  [OK  ] 0002-settings-aos-keys.patch: files=1 hunks=2 +126/-0
   [OK  ] 0003-am-dumpsys-aos.patch: files=1 hunks=2 +74/-0
   [OK  ] 0004-services-core-android-bp.patch: files=1 hunks=1 +17/-0
 Dry-run git apply --check against /tmp/aos-lineage

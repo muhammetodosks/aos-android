@@ -1,8 +1,8 @@
 diff --git a/frameworks/base/core/java/android/provider/Settings.java b/frameworks/base/core/java/android/provider/Settings.java
-index 783483d..fd95a1b 100644
+index 783483d..48e8ab4 100644
 --- a/frameworks/base/core/java/android/provider/Settings.java
 +++ b/frameworks/base/core/java/android/provider/Settings.java
-@@ -5117,6 +5117,118 @@ public final class Settings {
+@@ -5117,6 +5117,123 @@ public final class Settings {
           */
          public static final int SCREEN_BRIGHTNESS_MODE_AUTOMATIC = 1;
  
@@ -11,10 +11,15 @@ index 783483d..fd95a1b 100644
 +        //
 +        // The AOS_* keys below are owned by the AOS framework patches. They are
 +        // plain Settings.System keys on purpose: any app holding WRITE_SETTINGS
-+        // (or the AOS Control Center with the privileged permission granted by
-+        // the device config) can change them, and system_server observes the
-+        // resulting change notifications. Keep the value ranges in sync with
-+        // patches/framework/README.md and the consumers listed on each key.
++        // can change them, and system_server observes the resulting change
++        // notifications.
++        //
++        // WRITE_SETTINGS alone is not sufficient for a non-privileged app with
++        // targetSdk > 22: SettingsProvider rejects mutations of keys that are
++        // absent from PUBLIC_SETTINGS below. The AOS keys are therefore added to
++        // that allowlist so the AOS Control Center can write them. Keep the
++        // value ranges in sync with patches/framework/README.md and the
++        // consumers listed on each key.
 +        // ---------------------------------------------------------------------
 +
 +        /**
@@ -121,3 +126,19 @@ index 783483d..fd95a1b 100644
          /**
           * Control whether to enable adaptive sleep mode.
           * @deprecated Use {@link android.provider.Settings.Secure#ADAPTIVE_SLEEP} instead.
+@@ -6292,6 +6409,15 @@ public final class Settings {
+             PUBLIC_SETTINGS.add(SHOW_WEB_SUGGESTIONS);
+             PUBLIC_SETTINGS.add(VIBRATE_WHEN_RINGING);
+             PUBLIC_SETTINGS.add(APPLY_RAMPING_RINGER);
++
++            // AOS keys. SettingsProvider rejects mutations of System settings
++            // that are not listed here for non-privileged callers, even when
++            // they hold WRITE_SETTINGS, so the Control Center needs these
++            // entries to persist its settings.
++            PUBLIC_SETTINGS.add(AOS_POWER_PROFILE);
++            PUBLIC_SETTINGS.add(AOS_STATUS_METRICS);
++            PUBLIC_SETTINGS.add(AOS_LOCK_CLOCK_FORMAT);
++            PUBLIC_SETTINGS.add(AOS_QS_LAYOUT);
+         }
+ 
+         /**
