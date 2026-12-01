@@ -1,0 +1,6 @@
+# AOS system.prop — cihaz özellikleri
+ro.aos.device=aos_x86_64
+ro.aos.power.profiles=balanced,performance,powersave
+ro.aos.metrics.enabled=true
+# AOS Control Center'ın aosd'ye erişimi için
+persist.aos.daemon.enabled=1
