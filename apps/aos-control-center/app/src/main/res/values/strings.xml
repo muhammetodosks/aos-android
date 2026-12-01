@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">AOS Control Center</string>
+
+    <string name="screen_dashboard">Panel</string>
+    <string name="screen_cpu">CPU</string>
+    <string name="screen_memory">Bellek</string>
+    <string name="screen_power">Güç / Termal</string>
+    <string name="screen_about">Hakkında</string>
+
+    <string name="tab_dashboard">Panel</string>
+    <string name="tab_cpu">CPU</string>
+    <string name="tab_memory">Bellek</string>
+    <string name="tab_power">Güç</string>
+    <string name="tab_about">Hakkında</string>
+
+    <string name="action_refresh">Yenile</string>
+    <string name="no_access">erişim yok</string>
+    <string name="unavailable">kullanılamıyor</string>
+</resources>
