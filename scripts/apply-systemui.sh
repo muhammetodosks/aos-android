@@ -198,7 +198,8 @@ fi
 
 echo "RESULT: OK - patches applied (or reverted)."
 echo "Nothing has been compiled. Build SystemUI in CI, then verify on device/emulator:"
-echo "  adb shell settings put system aos_lock_clock_format 24h"
-echo "  adb shell settings put system aos_status_metrics 1"
-echo "  adb shell cmd statusbar expand-settings   # tile: AOS Control"
+echo "  adb shell settings put system aos_lock_clock_format '\"HH:mm\"'   # clock pattern"
+echo "  adb shell settings put system aos_status_metrics 4    # bit2 = CPU temperature"
+echo "  adb shell settings put system aos_status_metrics 6    # bit1+bit2 = RAM% + temp"
+echo "  adb shell cmd statusbar expand-settings               # tile: AOS Control"
 exit 0

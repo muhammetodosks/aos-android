@@ -25,6 +25,25 @@ $ git apply 0001 0002 0003 && echo CUMULATIVE OK
 CUMULATIVE OK
 ```
 
+## 2. tur — sözleşme hizalaması sonrası (commit 2f97e92)
+
+SystemUI ajanı `aos_status_metrics`'i bitmask'e, `aos_lock_clock_format`'ı
+`SimpleDateFormat` desenine çevirdi ve uygulama paketini `dev.aos.controlcenter`
+yaptı. Aynı test temiz ağaçta tekrarlandı:
+
+```
+$ curl .../lineage-20.0/<6 dosya>            → 6/6 HTTP 200
+$ git apply --check 0001                     → APPLIES CLEAN
+$ git apply --check 0003                     → APPLIES CLEAN
+$ git apply --check 0002                     → error: aos_strings.xml (0001 bağımlılığı, beklenen)
+$ git apply 0001 0002 0003                   → CUMULATIVE OK
+$ grep AOS_CONTROL_CENTER_PACKAGE  → "dev.aos.controlcenter"
+```
+
+Uygulama tarafı (`app/control-center` dalı) `applicationId = dev.aos.controlcenter`,
+`MainActivity` `singleTop` + `exported=true` → tile'ın tıklama/deep-link sözleşmesi
+(`aos.screen=cpu`) ile birebir uyuşuyor.
+
 ## Sonuç
 - 0001 ve 0003 tek başına gerçek LineageOS 20 kaynağına **temiz** uygulanıyor.
 - 0002'nin bağımlılığı (0001) doğrulandı; seri hâlde üçü birlikte sorunsuz uygulanıyor.
