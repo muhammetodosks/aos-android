@@ -1,0 +1,65 @@
+AOS framework patch verification
+date: 2026-12-01T20:23:47Z
+host: Linux 7.0.0-44-generic x86_64
+constraints: no AOSP build on this host (7.7 GiB RAM / 4 threads); CI build required
+tool: python 3.12.3, git version 2.43.0
+
+== source trees used for dry-run ==
+AOSP android-14.0.0_r1: /tmp/aos-aosp14 (fresh, patched copies fetched from aosp-mirror)
+LineageOS lineage-21.0 : /tmp/aos-lineage (fresh, fetched from LineageOS/android_frameworks_base)
+
+== patch hashes ==
+0e50774f6be8bb5890462402daa56bf27b1afb241049fa6d9ffb9d6784b2cdd0  patches/framework/0001-power-manager-aos-power-profiles.patch
+396be8dfa9caa194a987f16104f35cd6242348d918dba88c4882c6a7105152e1  patches/framework/0002-settings-aos-keys.patch
+1951a1f029f24d9a4925145a80bf6a502eeab8872e9f66568ec561f454be3a7e  patches/framework/0003-am-dumpsys-aos.patch
+f62be64adcea0a5747dffd53f4311821746ed6dd2b68bd1d48a5d0a31b4ed5b0  patches/framework/0004-services-core-android-bp.patch
+
+== verify against AOSP android-14.0.0_r1 ==
+AOS framework patch syntax check: 4 patch(es) in /home/mami/.local/share/opencode/worktree/786925/ensemble-steady-orbit-aos-team#ng07uo-framework-eng/patches/framework
+  [OK  ] 0001-power-manager-aos-power-profiles.patch: files=2 hunks=5 +255/-0
+  [OK  ] 0002-settings-aos-keys.patch: files=1 hunks=1 +101/-0
+  [OK  ] 0003-am-dumpsys-aos.patch: files=1 hunks=2 +74/-0
+  [OK  ] 0004-services-core-android-bp.patch: files=1 hunks=1 +17/-0
+Dry-run git apply --check against /tmp/aos-aosp14
+  [OK  ] 0001-power-manager-aos-power-profiles.patch
+  [OK  ] 0002-settings-aos-keys.patch
+  [OK  ] 0003-am-dumpsys-aos.patch
+  [OK  ] 0004-services-core-android-bp.patch
+  [OK  ] cumulative apply in order
+RESULT: OK (diff syntax valid; this is NOT a compilation check)
+
+== verify against LineageOS 21 (lineage-21.0) ==
+AOS framework patch syntax check: 4 patch(es) in /home/mami/.local/share/opencode/worktree/786925/ensemble-steady-orbit-aos-team#ng07uo-framework-eng/patches/framework
+  [OK  ] 0001-power-manager-aos-power-profiles.patch: files=2 hunks=5 +255/-0
+  [OK  ] 0002-settings-aos-keys.patch: files=1 hunks=1 +101/-0
+  [OK  ] 0003-am-dumpsys-aos.patch: files=1 hunks=2 +74/-0
+  [OK  ] 0004-services-core-android-bp.patch: files=1 hunks=1 +17/-0
+Dry-run git apply --check against /tmp/aos-lineage
+  [OK  ] 0001-power-manager-aos-power-profiles.patch
+  [OK  ] 0002-settings-aos-keys.patch
+  [OK  ] 0003-am-dumpsys-aos.patch
+  [OK  ] 0004-services-core-android-bp.patch
+  [OK  ] cumulative apply in order
+RESULT: OK (diff syntax valid; this is NOT a compilation check)
+
+== syntax-only parse of the new Java file (javac without Android classpath) ==
+command: javac -d /tmp/javac-out .../AosPowerProfileController.java
+result: exit=1, only missing-symbol/package errors; no syntax errors
+     22 cannot find symbol
+      6 package Settings does not exist
+      4 package android.os does not exist
+      2 package android.content does not exist
+      1 package Settings.System does not exist
+      1 package android.util does not exist
+      1 package android.provider does not exist
+      1 package android.net does not exist
+      1 package android.database does not exist
+      1 method does not override or implement a method from a supertype
+syntax-error scan (expected empty):
+  (none)
+
+== limitation ==
+The above is diff validation and a Java parse check only.
+No .java was compiled against the Android framework, no image was built,
+and nothing was booted. The patch set must be built in CI (16 GB+ runner)
+and smoke-tested on the emulator/device before being called working.

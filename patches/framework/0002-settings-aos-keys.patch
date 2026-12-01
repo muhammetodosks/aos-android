@@ -1,0 +1,112 @@
+diff --git a/frameworks/base/core/java/android/provider/Settings.java b/frameworks/base/core/java/android/provider/Settings.java
+index 783483d..6474219 100644
+--- a/frameworks/base/core/java/android/provider/Settings.java
++++ b/frameworks/base/core/java/android/provider/Settings.java
+@@ -5117,6 +5117,107 @@ public final class Settings {
+          */
+         public static final int SCREEN_BRIGHTNESS_MODE_AUTOMATIC = 1;
+ 
++        // ---------------------------------------------------------------------
++        // AOS settings
++        //
++        // The AOS_* keys below are owned by the AOS framework patches. They are
++        // plain Settings.System keys on purpose: any app holding WRITE_SETTINGS
++        // (or the AOS Control Center with the privileged permission granted by
++        // the device config) can change them, and system_server observes the
++        // resulting change notifications. Keep the value ranges in sync with
++        // patches/framework/README.md and the consumers listed on each key.
++        // ---------------------------------------------------------------------
++
++        /**
++         * AOS: active power profile.
++         *
++         * <p>Consumed by
++         * {@code com.android.server.power.AosPowerProfileController}, which maps
++         * the value to a CPU frequency governor through the AOS helper.
++         *
++         * <p>Type: int, one of {@link #AOS_POWER_PROFILE_BALANCED},
++         * {@link #AOS_POWER_PROFILE_PERFORMANCE} or
++         * {@link #AOS_POWER_PROFILE_POWERSAVE}. Invalid values are treated as
++         * {@link #AOS_POWER_PROFILE_BALANCED}.
++         *
++         * @hide
++         */
++        @Readable
++        public static final String AOS_POWER_PROFILE = "aos_power_profile";
++
++        /**
++         * AOS_POWER_PROFILE value: balanced (schedutil, default).
++         * @hide
++         */
++        public static final int AOS_POWER_PROFILE_BALANCED = 0;
++
++        /**
++         * AOS_POWER_PROFILE value: performance (performance governor).
++         * @hide
++         */
++        public static final int AOS_POWER_PROFILE_PERFORMANCE = 1;
++
++        /**
++         * AOS_POWER_PROFILE value: powersave (powersave governor).
++         * @hide
++         */
++        public static final int AOS_POWER_PROFILE_POWERSAVE = 2;
++
++        /**
++         * AOS: bit mask selecting the system metrics shown in the status bar.
++         *
++         * <p>Consumed by the SystemUI status bar patch. Bits that are not
++         * defined below must be ignored so that newer SystemUI builds can add
++         * metrics without breaking older readers.
++         *
++         * <p>Type: int (bit mask), default 0 (no AOS metrics).
++         *
++         * @hide
++         */
++        @Readable
++        public static final String AOS_STATUS_METRICS = "aos_status_metrics";
++
++        /** AOS_STATUS_METRICS bit: CPU load. @hide */
++        public static final int AOS_STATUS_METRICS_CPU = 1 << 0;
++
++        /** AOS_STATUS_METRICS bit: RAM usage. @hide */
++        public static final int AOS_STATUS_METRICS_MEMORY = 1 << 1;
++
++        /** AOS_STATUS_METRICS bit: thermal state. @hide */
++        public static final int AOS_STATUS_METRICS_THERMAL = 1 << 2;
++
++        /** AOS_STATUS_METRICS bit: active CPU governor. @hide */
++        public static final int AOS_STATUS_METRICS_GOVERNOR = 1 << 3;
++
++        /**
++         * AOS: clock format used on the lock screen.
++         *
++         * <p>A pattern as understood by
++         * {@link java.text.SimpleDateFormat}, for example {@code "HH:mm"} for a
++         * 24-hour clock or {@code "hh:mm a"} for 12-hour. An empty or {@code null}
++         * value means "follow the system 12/24-hour setting".
++         *
++         * <p>Type: string.
++         *
++         * @hide
++         */
++        @Readable
++        public static final String AOS_LOCK_CLOCK_FORMAT = "aos_lock_clock_format";
++
++        /**
++         * AOS: Quick Settings layout.
++         *
++         * <p>JSON array describing the user's tile order and visibility, for
++         * example {@code ["wifi","bt","aos_cpu","aos_power"]}. The SystemUI
++         * Quick Settings patch owns the schema; unknown entries are skipped.
++         *
++         * <p>Type: string (JSON), empty means "use the AOSP default layout".
++         *
++         * @hide
++         */
++        @Readable
++        public static final String AOS_QS_LAYOUT = "aos_qs_layout";
++
+         /**
+          * Control whether to enable adaptive sleep mode.
+          * @deprecated Use {@link android.provider.Settings.Secure#ADAPTIVE_SLEEP} instead.

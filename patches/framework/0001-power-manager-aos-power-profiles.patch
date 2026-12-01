@@ -1,0 +1,284 @@
+diff --git a/frameworks/base/services/core/java/com/android/server/power/AosPowerProfileController.java b/frameworks/base/services/core/java/com/android/server/power/AosPowerProfileController.java
+new file mode 100644
+index 0000000..8ec30b1
+--- /dev/null
++++ b/frameworks/base/services/core/java/com/android/server/power/AosPowerProfileController.java
+@@ -0,0 +1,250 @@
++/*
++ * Copyright (C) 2026 The AOS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package com.android.server.power;
++
++import android.content.ContentResolver;
++import android.content.Context;
++import android.database.ContentObserver;
++import android.net.Uri;
++import android.os.Handler;
++import android.os.HandlerThread;
++import android.os.Process;
++import android.os.UserHandle;
++import android.provider.Settings;
++import android.util.Slog;
++
++import java.io.File;
++import java.io.IOException;
++import java.io.PrintWriter;
++import java.util.concurrent.TimeUnit;
++
++/**
++ * AOS power profile controller.
++ *
++ * <p>Maps a small, user-selectable profile ({@code balanced}, {@code performance},
++ * {@code powersave}) onto a CPU frequency governor. The selected profile is persisted in
++ * {@link Settings.System#AOS_POWER_PROFILE} so that the AOS Control Center, SystemUI and
++ * {@code dumpsys} can all read the same value. External writes to the setting are picked up
++ * through a {@link ContentObserver}, which keeps the framework and the UI in sync without
++ * adding a new binder interface.
++ *
++ * <p><b>Governor switching is delegated.</b> system_server runs in the {@code system_server}
++ * SELinux domain and is not allowed to write {@code cpufreq} sysfs nodes directly. The actual
++ * write is performed by the AOS helper (the {@code aosd} daemon or, while that is not installed,
++ * any root helper that implements the same {@code power-profile <name>} command). If the helper
++ * is missing or fails, the profile is still persisted: the UI remains consistent and the
++ * failure is reported through {@code dumpsys power} instead of crashing system_server.
++ *
++ * <p>This class is intentionally dependency-free apart from the platform API. It is created by
++ * {@link PowerManagerService}, runs all of its I/O on a private background thread, and never
++ * blocks the main looper.
++ */
++final class AosPowerProfileController {
++    private static final String TAG = "AosPowerProfile";
++
++    /** Keep in sync with Settings.System.AOS_POWER_PROFILE_* and the AOS Control Center. */
++    static final int PROFILE_BALANCED = 0;
++    static final int PROFILE_PERFORMANCE = 1;
++    static final int PROFILE_POWERSAVE = 2;
++
++    /** Root helper that owns the cpufreq sysfs writes. */
++    private static final String HELPER_PATH = "/system/bin/aosd";
++    private static final long HELPER_TIMEOUT_MS = 2000L;
++
++    private static final String[] PROFILE_NAMES = {
++            "balanced", "performance", "powersave"
++    };
++
++    /** Governor used for each profile. Keep in sync with the kernel patch set. */
++    private static final String[] PROFILE_GOVERNORS = {
++            "schedutil", "performance", "powersave"
++    };
++
++    private final ContentResolver mResolver;
++
++    private HandlerThread mThread;
++    private Handler mHandler;
++    private SettingsObserver mObserver;
++
++    private volatile int mAppliedProfile = -1;
++    private volatile long mApplyCount;
++    private volatile long mFailureCount;
++    private volatile String mLastError = "";
++    private boolean mHelperMissingLogged;
++
++    AosPowerProfileController(Context context) {
++        mResolver = context.getContentResolver();
++    }
++
++    /**
++     * Called from {@link PowerManagerService#systemReady()}. Starts the worker thread,
++     * registers the settings observer and applies the persisted profile.
++     */
++    void systemReady() {
++        if (mHandler != null) {
++            return;
++        }
++        mThread = new HandlerThread(TAG, Process.THREAD_PRIORITY_BACKGROUND);
++        mThread.start();
++        mHandler = new Handler(mThread.getLooper());
++        mObserver = new SettingsObserver(mHandler);
++
++        mResolver.registerContentObserver(
++                Settings.System.getUriFor(Settings.System.AOS_POWER_PROFILE),
++                false, mObserver, UserHandle.USER_ALL);
++
++        mHandler.post(() -> applyProfile(getStoredProfile(), "boot"));
++    }
++
++    /** @return the profile currently stored in settings, validated and defaulted. */
++    int getProfile() {
++        return getStoredProfile();
++    }
++
++    /**
++     * Persists and applies {@code profile}. The settings observer will normally trigger the
++     * apply; the explicit post makes the API deterministic for future callers.
++     */
++    void setProfile(int profile) {
++        if (profile < PROFILE_BALANCED || profile > PROFILE_POWERSAVE) {
++            throw new IllegalArgumentException("Unknown AOS power profile: " + profile);
++        }
++        Settings.System.putIntForUser(mResolver, Settings.System.AOS_POWER_PROFILE, profile,
++                UserHandle.USER_CURRENT);
++        final Handler handler = mHandler;
++        if (handler != null) {
++            handler.post(() -> applyProfile(profile, "api"));
++        }
++    }
++
++    private int getStoredProfile() {
++        int profile = Settings.System.getIntForUser(mResolver,
++                Settings.System.AOS_POWER_PROFILE, PROFILE_BALANCED, UserHandle.USER_CURRENT);
++        if (profile < PROFILE_BALANCED || profile > PROFILE_POWERSAVE) {
++            Slog.w(TAG, "Invalid AOS_POWER_PROFILE=" + profile + "; falling back to balanced");
++            profile = PROFILE_BALANCED;
++        }
++        return profile;
++    }
++
++    private void applyProfile(int profile, String reason) {
++        if (profile < PROFILE_BALANCED || profile > PROFILE_POWERSAVE) {
++            profile = PROFILE_BALANCED;
++        }
++        if (profile == mAppliedProfile) {
++            return;
++        }
++        final boolean applied = setGovernor(profile);
++        if (applied) {
++            mAppliedProfile = profile;
++            mApplyCount++;
++            Slog.i(TAG, "Applied power profile " + PROFILE_NAMES[profile]
++                    + " (governor=" + PROFILE_GOVERNORS[profile] + ", reason=" + reason + ")");
++        } else {
++            mFailureCount++;
++        }
++    }
++
++    /**
++     * Asks the root helper to switch the governor. Returns {@code true} only when the helper
++     * exited successfully; the caller keeps the previous applied profile otherwise.
++     */
++    private boolean setGovernor(int profile) {
++        final File helper = new File(HELPER_PATH);
++        if (!helper.isFile() || !helper.canExecute()) {
++            if (!mHelperMissingLogged) {
++                Slog.w(TAG, "Power helper " + HELPER_PATH
++                        + " is not installed; AOS_POWER_PROFILE will be persisted but the"
++                        + " CPU governor is left unchanged");
++                mHelperMissingLogged = true;
++            }
++            mLastError = "helper missing: " + HELPER_PATH;
++            return false;
++        }
++
++        Process process = null;
++        try {
++            process = new ProcessBuilder(HELPER_PATH, "power-profile", PROFILE_NAMES[profile])
++                    .redirectOutput(ProcessBuilder.Redirect.DISCARD)
++                    .redirectError(ProcessBuilder.Redirect.DISCARD)
++                    .start();
++            if (!process.waitFor(HELPER_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
++                process.destroyForcibly();
++                mLastError = "helper timeout";
++                Slog.w(TAG, "Power helper timed out after " + HELPER_TIMEOUT_MS + " ms");
++                return false;
++            }
++            final int exitCode = process.exitValue();
++            if (exitCode != 0) {
++                mLastError = "helper exit " + exitCode;
++                Slog.w(TAG, "Power helper failed for " + PROFILE_NAMES[profile]
++                        + ": exit=" + exitCode);
++                return false;
++            }
++            mLastError = "";
++            return true;
++        } catch (IOException e) {
++            mLastError = "helper I/O: " + e.getMessage();
++            Slog.w(TAG, "Unable to run power helper", e);
++            return false;
++        } catch (InterruptedException e) {
++            Thread.currentThread().interrupt();
++            mLastError = "helper interrupted";
++            Slog.w(TAG, "Interrupted while applying power profile", e);
++            return false;
++        } finally {
++            if (process != null) {
++                process.destroy();
++            }
++        }
++    }
++
++    /** Adds an AOS section to {@code dumpsys power}. */
++    void dump(PrintWriter pw) {
++        final int stored = getStoredProfile();
++        final int applied = mAppliedProfile;
++        pw.println("AOS Power Profile:");
++        pw.println("  aos_power_profile=" + PROFILE_NAMES[stored] + " (" + stored + ")");
++        pw.println("  applied_profile="
++                + (applied >= PROFILE_BALANCED ? PROFILE_NAMES[applied] + " (" + applied + ")"
++                        : "none"));
++        pw.println("  mapped_governor=" + PROFILE_GOVERNORS[stored]);
++        pw.println("  helper=" + HELPER_PATH + (new File(HELPER_PATH).canExecute()
++                ? " present" : " missing"));
++        pw.println("  apply_count=" + mApplyCount + " failure_count=" + mFailureCount);
++        pw.println("  last_error=" + mLastError);
++    }
++
++    private final class SettingsObserver extends ContentObserver {
++        SettingsObserver(Handler handler) {
++            super(handler);
++        }
++
++        @Override
++        public void onChange(boolean selfChange, Uri uri) {
++            if (uri == null) {
++                return;
++            }
++            if (Settings.System.AOS_POWER_PROFILE.equals(uri.getLastPathSegment())) {
++                final Handler handler = mHandler;
++                if (handler != null) {
++                    handler.post(() -> applyProfile(getStoredProfile(), "settings"));
++                }
++            }
++        }
++    }
++}
+diff --git a/frameworks/base/services/core/java/com/android/server/power/PowerManagerService.java b/frameworks/base/services/core/java/com/android/server/power/PowerManagerService.java
+index 2f8d9b7..70125b8 100644
+--- a/frameworks/base/services/core/java/com/android/server/power/PowerManagerService.java
++++ b/frameworks/base/services/core/java/com/android/server/power/PowerManagerService.java
+@@ -332,4 +332,5 @@ public final class PowerManagerService extends SystemService
+     private final AttentionDetector mAttentionDetector;
+     private final FaceDownDetector mFaceDownDetector;
+     private final ScreenUndimDetector mScreenUndimDetector;
++    private final AosPowerProfileController mAosPowerProfileController;
+     private final BinderService mBinderService;
+@@ -1217,4 +1218,5 @@ public final class PowerManagerService extends SystemService
+         mAttentionDetector = new AttentionDetector(this::onUserAttention, mLock);
+         mFaceDownDetector = new FaceDownDetector(this::onFlip);
+         mScreenUndimDetector = new ScreenUndimDetector();
++        mAosPowerProfileController = new AosPowerProfileController(mContext);
+ 
+@@ -1472,3 +1474,4 @@ public final class PowerManagerService extends SystemService
+         mFaceDownDetector.systemReady(mContext);
+         mScreenUndimDetector.systemReady(mContext);
++        mAosPowerProfileController.systemReady();
+ 
+@@ -5040,4 +5043,6 @@ public final class PowerManagerService extends SystemService
+ 
+         mAmbientDisplaySuppressionController.dump(pw);
+ 
++        mAosPowerProfileController.dump(pw);
++
+         mLowPowerStandbyController.dump(pw);
