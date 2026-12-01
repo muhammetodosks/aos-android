@@ -1,0 +1,43 @@
+From 3f2c1f0a0b8c9d1e2f30415263748596a7b8c9d0 Mon Sep 17 00:00:00 2001
+From: AOS Kernel Team <kernel@aos.local>
+Date: Tue, 1 Dec 2026 20:25:00 +0000
+Subject: [PATCH 2/2] aos: wire drivers/aos into the build
+
+Add the two Kbuild integration lines required to build drivers/aos in-tree.
+
+HONEST STATUS — read before using:
+  These hunks were written against android12-5.10 (the emulator/ranchu and
+  most Android 13 kernels). The surrounding context is minimal by design
+  (Kconfig: the "menu" header; Makefile: the file header comment), but the
+  line numbers and one or two context lines may differ in your tree.
+  Verify with:
+      patches/kernel/scripts/apply-kernel.sh --kernel-dir TREE --dry-run
+  If a hunk rejects, patches/kernel/README.md lists the two lines to add by
+  hand; nothing else depends on this patch.
+
+Signed-off-by: AOS Kernel Team <kernel@aos.local>
+---
+ drivers/Kconfig  | 1 +
+ drivers/Makefile | 1 +
+ 2 files changed, 2 insertions(+)
+
+diff --git a/drivers/Kconfig b/drivers/Kconfig
+--- a/drivers/Kconfig
++++ b/drivers/Kconfig
+@@ -1,4 +1,5 @@
+ # SPDX-License-Identifier: GPL-2.0-only
+ menu "Device Drivers"
+ 
++source "drivers/aos/Kconfig"
+ source "drivers/base/Kconfig"
+diff --git a/drivers/Makefile b/drivers/Makefile
+--- a/drivers/Makefile
++++ b/drivers/Makefile
+@@ -6,3 +6,5 @@
+ # 15 Sep 2000, Christoph Hellwig <hch@infradead.org>
+ # Rewritten to use lists instead of if-statements.
+ #
++
++obj-$(CONFIG_AOS_SYSFS)		+= aos/
+-- 
+2.34.1

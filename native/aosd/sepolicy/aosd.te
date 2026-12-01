@@ -1,0 +1,92 @@
+# AOS aosd — SELinux domain (least privilege).
+#
+# Verified by: `m selinux_policy` in a full tree (CI). NOT verified on the
+# 8 GB development host, which has no AOSP tree.
+#
+# The daemon's whole job is: read a documented set of /proc and sysfs files,
+# write a small allowlist of cpufreq/zram/AOS knobs, and read one config file
+# under /data/system/aos. There are no network sockets, no exec of user data,
+# no access to other apps' data, no /dev nodes, and no capability grants.
+
+# --- domain and executable -------------------------------------------------
+type aosd, domain;
+type aosd_exec, exec_type, file_type, system_file_type;
+
+# /data/system/aos/config.json — owned by system, mode 0660.
+type aosd_config_file, file_type, data_file_type;
+
+# /sys/kernel/aos/* — created by patches/kernel (drivers/aos). Labelled in
+# sepolicy/genfs_contexts so it is distinguishable from generic sysfs.
+type sysfs_aos, fs_type, sysfs_type;
+
+init_daemon_domain(aosd)
+
+# --- metric reads ----------------------------------------------------------
+allow aosd proc_meminfo:file r_file_perms;
+allow aosd proc_stat:file r_file_perms;
+allow aosd proc_loadavg:file r_file_perms;
+allow aosd proc_uptime:file r_file_perms;
+allow aosd proc_swaps:file r_file_perms;
+
+# cpufreq: scaling_governor, scaling_{cur,min,max}_freq, cpuinfo_*,
+# scaling_available_governors
+allow aosd sysfs_devices_system_cpu:dir r_dir_perms;
+allow aosd sysfs_devices_system_cpu:file r_file_perms;
+
+# thermal_zone*/{type,temp}
+allow aosd sysfs_thermal:dir r_dir_perms;
+allow aosd sysfs_thermal:file r_file_perms;
+
+# /sys/block/zram0/{disksize,orig_data_size,mem_used_total,compr_data_size}
+allow aosd sysfs_zram:dir r_dir_perms;
+
+# --- configuration ---------------------------------------------------------
+# Read-only: the Control Center owns config.json. aosd never writes it, which
+# is why there is no rw_dir_perms/create rule here.
+allow aosd aosd_config_file:file r_file_perms;
+
+# --- writes (the complete list) -------------------------------------------
+# Kept as five explicit rules rather than a broad `typeattribute` so an auditor
+# can see every write path in one screen.
+allow aosd sysfs_devices_system_cpu:file w_file_perms;  # scaling_{governor,min,max}_freq
+allow aosd sysfs_zram:file w_file_perms;                # disksize, reset
+allow aosd sysfs_aos:file rw_file_perms;                # version, profile, ...
+
+# NEVerallow RISK NOTE — read before landing in a product build.
+# ---------------------------------------------------------------------------
+# AOSP (system/sepolicy/private/neverallow.te, android-13) restricts some sysfs
+# writes. If `m selinux_policy` fails, the likely offenders are:
+#
+#   1) neverallow { domain -init -vendor_init } sysfs_zram:file write;
+#      Runtime zram resizing from a non-init domain is restricted in some
+#      trees. Mitigation, in order of preference:
+#        a. keep zram resizing in an init `on property:` trigger and have the
+#           Control Center set the property instead of calling AoService;
+#        b. ship a device-specific neverallow exemption in
+#           device/aos_x86_64/sepolicy/ with a tracked bug id;
+#        c. disable the zram control (getMetrics still reports zram stats).
+#
+#   2) neverallow { domain -init -system_server -vendor_init } sysfs_thermal:file write;
+#      Not applicable: aosd only reads thermal zones.
+#
+#   3) neverallow { domain ... } sysfs_devices_system_cpu:file write;
+#      Some trees restrict cpufreq writes to init/PowerHAL. Same mitigations
+#      as (1), or route the write through PowerManagerService (framework team).
+#
+#   4) neverallow { domain } proc_stat:file read;  (rare, vendor trees)
+#      Would break metrics entirely; must be fixed at source, never waived.
+#
+# Rules of engagement for this project: never add `permissive aosd`, never
+# add `dontaudit` to hide a write denial, and never widen domain attributes
+# (e.g. `domain_deprecated`). Every exemption is a one-line, reviewed diff.
+
+# --- optional: zram swap re-creation (zram.swapon = true) ------------------
+# The mkswap/swapon path needs CAP_SYS_ADMIN on the *child* and exec access to
+# the helpers. It only works in the aosd-root variant (init.aos.rc) and must
+# be enabled deliberately. Left commented so the default policy cannot do it:
+#
+# allow aosd self:capability sys_admin;
+# allow aosd system_file:file x_file_perms;   # /system/bin/{swapoff,mkswap,swapon}
+#
+# Do not add the capability grant without the exec rule above and a written
+# justification: a compromised aosd with sys_admin is a kernel-level problem.

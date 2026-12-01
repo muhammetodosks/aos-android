@@ -1,0 +1,61 @@
+# AOS kernel configuration fragment
+#
+# Merge into a defconfig with:
+#   make ARCH=x86_64 ... olddefconfig   (after scripts/kconfig/merge_config.sh)
+# or simply:
+#   patches/kernel/scripts/apply-kernel.sh -k <kernel-tree> -a x86 \
+#       -d x86_64_defconfig
+#
+# Every line here is a real Kconfig symbol. Values are intentionally
+# conservative: AOS turns features ON, it never disables a security option
+# (no CONFIG_SECURITY_* off, no permissive SELinux, no module signing off).
+#
+# Tested on: nothing. This fragment has NOT been merged into a real tree in
+# this environment (no kernel source, 7.7 GB RAM). Symbols were checked
+# against the 5.10 Kconfig layout; `make olddefconfig` is the authority.
+
+# --- zram: compressed RAM swap --------------------------------------------
+# The single most effective memory lever on a 4-8 GB device. zram0 is managed
+# by aosd (resize via /sys/block/zram0/{reset,disksize}); zsmalloc is the
+# backing allocator and the only one zram uses.
+CONFIG_ZRAM=y
+CONFIG_ZRAM_DEF_COMP_LZ4=y
+CONFIG_ZSMALLOC=y
+# Per-pool statistics: /sys/kernel/debug/zsmalloc/zram0/* and the counters used
+# by a future "memory" screen. Tiny cost, high diagnostic value.
+CONFIG_ZSMALLOC_STAT=y
+# Requires a backing swap file/partition and careful policy; keep it off until
+# a device has a dedicated write-back device. Documented in the README.
+# CONFIG_ZRAM_WRITEBACK is not set
+
+# --- swap ----------------------------------------------------------------
+CONFIG_SWAP=y
+CONFIG_FRONTSWAP=y
+
+# --- CPU frequency: schedutil + the governors users can select ------------
+CONFIG_CPU_FREQ=y
+CONFIG_CPU_FREQ_STAT=y
+CONFIG_CPU_FREQ_GOV_SCHEDUTIL=y
+CONFIG_CPU_FREQ_GOV_PERFORMANCE=y
+CONFIG_CPU_FREQ_GOV_POWERSAVE=y
+CONFIG_CPU_FREQ_GOV_ONDEMAND=y
+CONFIG_CPU_FREQ_GOV_CONSERVATIVE=y
+CONFIG_CPU_FREQ_GOV_USERSPACE=y
+CONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL=y
+
+# --- thermal --------------------------------------------------------------
+# step_wise is the upstream default: proportional, no magic constants. The
+# daemon only reads thermal_zone*/temp; trips stay owned by the kernel.
+CONFIG_THERMAL=y
+CONFIG_THERMAL_GOV_STEP_WISE=y
+CONFIG_THERMAL_DEFAULT_GOV_STEP_WISE=y
+CONFIG_CPU_THERMAL=y
+CONFIG_DEVFREQ_THERMAL=y
+
+# --- AOS control interface ------------------------------------------------
+# /sys/kernel/aos/{abi_version,profile,min_freq_khz,max_freq_khz,
+#                  zram_target_mb,thermal_margin_mc}
+# Requires patches 0001 (driver) and 0002 (build wiring). Drop this line if
+# you only apply the defconfig fragment: an unknown symbol is reported by
+# olddefconfig and silently dropped, which hides the missing patch.
+CONFIG_AOS_SYSFS=y

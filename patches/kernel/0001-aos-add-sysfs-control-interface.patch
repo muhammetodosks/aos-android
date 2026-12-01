@@ -1,0 +1,485 @@
+From c287b47f3b126b2bb798ef5f28d0657ccff143f1 Mon Sep 17 00:00:00 2001
+From: AOS Kernel Team <kernel@aos.local>
+Date: Tue, 1 Dec 2026 20:24:37 +0000
+Subject: [PATCH] aos: add /sys/kernel/aos control interface
+
+Introduce drivers/aos with a small, validated control block and a notifier
+chain so in-kernel clients can act on AOS policies (CPU frequency ceiling,
+zram target size, thermal warning margin) without userspace having to know
+the per-kernel sysfs layout.
+
+The interface is mechanism only:
+  * values are range-checked in the kernel and mirrored in a mutex-protected
+    control block,
+  * a blocking notifier chain publishes changes to registered clients,
+  * with no client registered the knobs are readable/writable but inert.
+
+drivers/aos/aos_sysfs.c is also buildable as an out-of-tree module
+(CONFIG_AOS_SYSFS=m) which is how it can be smoke-tested against a kernel
+tree without editing the tree at all.
+
+Signed-off-by: AOS Kernel Team <kernel@aos.local>
+---
+ drivers/aos/Kconfig     |  18 +++
+ drivers/aos/Makefile    |   2 +
+ drivers/aos/aos_sysfs.c | 336 ++++++++++++++++++++++++++++++++++++++++
+ include/linux/aos.h     |  70 +++++++++
+ 4 files changed, 426 insertions(+)
+ create mode 100644 drivers/aos/Kconfig
+ create mode 100644 drivers/aos/Makefile
+ create mode 100644 drivers/aos/aos_sysfs.c
+ create mode 100644 include/linux/aos.h
+
+diff --git a/drivers/aos/Kconfig b/drivers/aos/Kconfig
+new file mode 100644
+index 0000000..bb65f00
+--- /dev/null
++++ b/drivers/aos/Kconfig
+@@ -0,0 +1,18 @@
++# SPDX-License-Identifier: GPL-2.0-only
++
++config AOS_SYSFS
++	tristate "AOS sysfs control interface"
++	depends on SYSFS
++	help
++	  Exposes the AOS control block under /sys/kernel/aos so that the AOS
++	  userspace daemon (aosd) and the Control Center can express CPU
++	  frequency ceilings, a zram target size and a thermal warning margin
++	  in one place, independent of the legacy/new sysfs layout of a given
++	  kernel.
++
++	  The interface is mechanism only: it stores validated values and
++	  notifies interested in-kernel clients. Without a client (see the
++	  cpufreq integration patch) the values have no effect.
++
++	  Say Y if you are building an AOS kernel. Say M for a loadable module
++	  during development. If unsure, say N.
+diff --git a/drivers/aos/Makefile b/drivers/aos/Makefile
+new file mode 100644
+index 0000000..24a076f
+--- /dev/null
++++ b/drivers/aos/Makefile
+@@ -0,0 +1,2 @@
++# SPDX-License-Identifier: GPL-2.0-only
++obj-$(CONFIG_AOS_SYSFS)		+= aos_sysfs.o
+diff --git a/drivers/aos/aos_sysfs.c b/drivers/aos/aos_sysfs.c
+new file mode 100644
+index 0000000..28c8f90
+--- /dev/null
++++ b/drivers/aos/aos_sysfs.c
+@@ -0,0 +1,336 @@
++// SPDX-License-Identifier: GPL-2.0-only
++/*
++ * AOS sysfs control interface — /sys/kernel/aos
++ *
++ * Copyright (C) 2026 The AOS Project
++ *
++ * The interface is deliberately small and policy-free:
++ *
++ *   /sys/kernel/aos/abi_version        (RO) AOS_ABI_VERSION
++ *   /sys/kernel/aos/profile            (RW) label, [a-z0-9_-]{1,24}
++ *   /sys/kernel/aos/min_freq_khz       (RW) 0 = no floor
++ *   /sys/kernel/aos/max_freq_khz       (RW) 0 = no ceiling
++ *   /sys/kernel/aos/zram_target_mb     (RW) 0 = leave alone
++ *   /sys/kernel/aos/thermal_margin_mc  (RW) 0..30000
++ *
++ * A store validates the value, updates the control block under a mutex and
++ * calls the notifier chain. Subsystems that can act on a field (the cpufreq
++ * integration patch registers a client) apply it; everyone else ignores it.
++ *
++ * Why not write cpufreq sysfs from here? sysfs attributes are not designed to
++ * be written from kernel space, and the relevant cpufreq helpers are not
++ * exported. A notifier client inside drivers/cpufreq is the supported path.
++ */
++
++#define pr_fmt(fmt) "aos: " fmt
++
++#include <linux/aos.h>
++#include <linux/errno.h>
++#include <linux/init.h>
++#include <linux/kernel.h>
++#include <linux/kobject.h>
++#include <linux/module.h>
++#include <linux/mutex.h>
++#include <linux/notifier.h>
++#include <linux/string.h>
++#include <linux/sysfs.h>
++
++#define AOS_FREQ_KHZ_MAX	6000000U
++#define AOS_ZRAM_MB_MAX		16384U
++#define AOS_THERMAL_MARGIN_MAX	30000U
++
++static DEFINE_MUTEX(aos_lock);
++static struct aos_control aos_control = {
++	.profile = "balanced",
++	.min_freq_khz = 0,
++	.max_freq_khz = 0,
++	.zram_target_mb = 0,
++	.thermal_margin_mc = 5000,
++};
++static BLOCKING_NOTIFIER_HEAD(aos_chain);
++static struct kobject *aos_kobj;
++
++/* [a-z0-9_-]{1,AOS_PROFILE_NAME_MAX}; no '/', no whitespace, no dots. */
++static bool aos_valid_token(const char *buf, size_t len)
++{
++	size_t i;
++
++	if (len == 0 || len > AOS_PROFILE_NAME_MAX)
++		return false;
++	for (i = 0; i < len; i++) {
++		const char c = buf[i];
++
++		if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
++		    c == '_' || c == '-')
++			continue;
++		return false;
++	}
++	return true;
++}
++
++/* Caller must hold aos_lock. */
++static void aos_snapshot_locked(struct aos_control *out)
++{
++	*out = aos_control;
++}
++
++static void aos_notify(enum aos_event_type type)
++{
++	struct aos_event event;
++
++	event.type = type;
++	mutex_lock(&aos_lock);
++	aos_snapshot_locked(&event.control);
++	mutex_unlock(&aos_lock);
++
++	blocking_notifier_call_chain(&aos_chain, type, &event);
++}
++
++/* --- exported client API ------------------------------------------------- */
++
++int aos_register_client(struct notifier_block *nb)
++{
++	if (!nb)
++		return -EINVAL;
++	return blocking_notifier_chain_register(&aos_chain, nb);
++}
++EXPORT_SYMBOL_GPL(aos_register_client);
++
++int aos_unregister_client(struct notifier_block *nb)
++{
++	if (!nb)
++		return -EINVAL;
++	return blocking_notifier_chain_unregister(&aos_chain, nb);
++}
++EXPORT_SYMBOL_GPL(aos_unregister_client);
++
++int aos_get_control(struct aos_control *out)
++{
++	if (!out)
++		return -EINVAL;
++	mutex_lock(&aos_lock);
++	aos_snapshot_locked(out);
++	mutex_unlock(&aos_lock);
++	return 0;
++}
++EXPORT_SYMBOL_GPL(aos_get_control);
++
++/* --- sysfs attributes ---------------------------------------------------- */
++
++static ssize_t abi_version_show(struct kobject *kobj,
++				struct kobj_attribute *attr, char *buf)
++{
++	return sysfs_emit(buf, "%u\n", AOS_ABI_VERSION);
++}
++
++static ssize_t profile_show(struct kobject *kobj, struct kobj_attribute *attr,
++			    char *buf)
++{
++	ssize_t ret;
++
++	mutex_lock(&aos_lock);
++	ret = sysfs_emit(buf, "%s\n", aos_control.profile);
++	mutex_unlock(&aos_lock);
++	return ret;
++}
++
++static ssize_t profile_store(struct kobject *kobj, struct kobj_attribute *attr,
++			     const char *buf, size_t count)
++{
++	const size_t len = strcspn(buf, "\n");
++
++	if (!aos_valid_token(buf, len))
++		return -EINVAL;
++
++	mutex_lock(&aos_lock);
++	memcpy(aos_control.profile, buf, len);
++	aos_control.profile[len] = '\0';
++	mutex_unlock(&aos_lock);
++
++	aos_notify(AOS_EVENT_PROFILE_CHANGED);
++	return count;
++}
++
++static ssize_t min_freq_khz_show(struct kobject *kobj,
++				 struct kobj_attribute *attr, char *buf)
++{
++	ssize_t ret;
++
++	mutex_lock(&aos_lock);
++	ret = sysfs_emit(buf, "%u\n", aos_control.min_freq_khz);
++	mutex_unlock(&aos_lock);
++	return ret;
++}
++
++static ssize_t min_freq_khz_store(struct kobject *kobj,
++				  struct kobj_attribute *attr, const char *buf,
++				  size_t count)
++{
++	unsigned int value;
++	int ret = kstrtouint(buf, 0, &value);
++
++	if (ret)
++		return ret;
++	if (value > AOS_FREQ_KHZ_MAX)
++		return -ERANGE;
++
++	mutex_lock(&aos_lock);
++	aos_control.min_freq_khz = value;
++	mutex_unlock(&aos_lock);
++
++	aos_notify(AOS_EVENT_MIN_FREQ_CHANGED);
++	return count;
++}
++
++static ssize_t max_freq_khz_show(struct kobject *kobj,
++				 struct kobj_attribute *attr, char *buf)
++{
++	ssize_t ret;
++
++	mutex_lock(&aos_lock);
++	ret = sysfs_emit(buf, "%u\n", aos_control.max_freq_khz);
++	mutex_unlock(&aos_lock);
++	return ret;
++}
++
++static ssize_t max_freq_khz_store(struct kobject *kobj,
++				  struct kobj_attribute *attr, const char *buf,
++				  size_t count)
++{
++	unsigned int value;
++	int ret = kstrtouint(buf, 0, &value);
++
++	if (ret)
++		return ret;
++	if (value > AOS_FREQ_KHZ_MAX)
++		return -ERANGE;
++
++	mutex_lock(&aos_lock);
++	aos_control.max_freq_khz = value;
++	mutex_unlock(&aos_lock);
++
++	aos_notify(AOS_EVENT_MAX_FREQ_CHANGED);
++	return count;
++}
++
++static ssize_t zram_target_mb_show(struct kobject *kobj,
++				   struct kobj_attribute *attr, char *buf)
++{
++	ssize_t ret;
++
++	mutex_lock(&aos_lock);
++	ret = sysfs_emit(buf, "%u\n", aos_control.zram_target_mb);
++	mutex_unlock(&aos_lock);
++	return ret;
++}
++
++static ssize_t zram_target_mb_store(struct kobject *kobj,
++				    struct kobj_attribute *attr,
++				    const char *buf, size_t count)
++{
++	unsigned int value;
++	int ret = kstrtouint(buf, 0, &value);
++
++	if (ret)
++		return ret;
++	if (value > AOS_ZRAM_MB_MAX)
++		return -ERANGE;
++
++	mutex_lock(&aos_lock);
++	aos_control.zram_target_mb = value;
++	mutex_unlock(&aos_lock);
++
++	aos_notify(AOS_EVENT_ZRAM_TARGET_CHANGED);
++	return count;
++}
++
++static ssize_t thermal_margin_mc_show(struct kobject *kobj,
++				      struct kobj_attribute *attr, char *buf)
++{
++	ssize_t ret;
++
++	mutex_lock(&aos_lock);
++	ret = sysfs_emit(buf, "%u\n", aos_control.thermal_margin_mc);
++	mutex_unlock(&aos_lock);
++	return ret;
++}
++
++static ssize_t thermal_margin_mc_store(struct kobject *kobj,
++				       struct kobj_attribute *attr,
++				       const char *buf, size_t count)
++{
++	unsigned int value;
++	int ret = kstrtouint(buf, 0, &value);
++
++	if (ret)
++		return ret;
++	if (value > AOS_THERMAL_MARGIN_MAX)
++		return -ERANGE;
++
++	mutex_lock(&aos_lock);
++	aos_control.thermal_margin_mc = value;
++	mutex_unlock(&aos_lock);
++
++	aos_notify(AOS_EVENT_THERMAL_MARGIN_CHANGED);
++	return count;
++}
++
++static struct kobj_attribute abi_version_attr =
++	__ATTR_RO(abi_version);
++static struct kobj_attribute profile_attr =
++	__ATTR_RW(profile);
++static struct kobj_attribute min_freq_khz_attr =
++	__ATTR_RW(min_freq_khz);
++static struct kobj_attribute max_freq_khz_attr =
++	__ATTR_RW(max_freq_khz);
++static struct kobj_attribute zram_target_mb_attr =
++	__ATTR_RW(zram_target_mb);
++static struct kobj_attribute thermal_margin_mc_attr =
++	__ATTR_RW(thermal_margin_mc);
++
++static struct attribute *aos_attrs[] = {
++	&abi_version_attr.attr,
++	&profile_attr.attr,
++	&min_freq_khz_attr.attr,
++	&max_freq_khz_attr.attr,
++	&zram_target_mb_attr.attr,
++	&thermal_margin_mc_attr.attr,
++	NULL,
++};
++ATTRIBUTE_GROUPS(aos);
++
++static int __init aos_sysfs_init(void)
++{
++	int ret;
++
++	aos_kobj = kobject_create_and_add("aos", kernel_kobj);
++	if (!aos_kobj)
++		return -ENOMEM;
++
++	ret = sysfs_create_groups(aos_kobj, aos_groups);
++	if (ret) {
++		kobject_put(aos_kobj);
++		aos_kobj = NULL;
++		return ret;
++	}
++
++	pr_info("control interface v%u registered at /sys/kernel/aos\n",
++		AOS_ABI_VERSION);
++	return 0;
++}
++
++static void __exit aos_sysfs_exit(void)
++{
++	sysfs_remove_groups(aos_kobj, aos_groups);
++	kobject_put(aos_kobj);
++	aos_kobj = NULL;
++	pr_info("control interface removed\n");
++}
++
++module_init(aos_sysfs_init);
++module_exit(aos_sysfs_exit);
++
++MODULE_DESCRIPTION("AOS sysfs control interface");
++MODULE_AUTHOR("The AOS Project");
++MODULE_LICENSE("GPL v2");
++MODULE_VERSION("1");
+diff --git a/include/linux/aos.h b/include/linux/aos.h
+new file mode 100644
+index 0000000..b22942a
+--- /dev/null
++++ b/include/linux/aos.h
+@@ -0,0 +1,70 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++/*
++ * AOS kernel control ABI — shared between drivers/aos and in-kernel clients
++ * (cpufreq integration patch).
++ *
++ * Design rule: the kernel exposes mechanism, userspace owns policy.
++ *   - /sys/kernel/aos stores a small, validated control block.
++ *   - Interested kernel subsystems (cpufreq, zram) register a notifier and
++ *     apply the fields they understand. If nothing is registered, the knobs
++ *     are still readable and writable; they are simply inert.
++ *
++ * ABI versioning: AOS_ABI_VERSION is reported by /sys/kernel/aos/abi_version.
++ * Userspace must refuse to write controls when the reported version is newer
++ * than it understands.
++ */
++#ifndef _LINUX_AOS_H
++#define _LINUX_AOS_H
++
++#include <linux/notifier.h>
++#include <linux/types.h>
++
++#define AOS_ABI_VERSION 1
++
++/* Longest accepted profile label, excluding NUL. */
++#define AOS_PROFILE_NAME_MAX 24
++
++enum aos_event_type {
++	AOS_EVENT_PROFILE_CHANGED = 1,
++	AOS_EVENT_MIN_FREQ_CHANGED,
++	AOS_EVENT_MAX_FREQ_CHANGED,
++	AOS_EVENT_ZRAM_TARGET_CHANGED,
++	AOS_EVENT_THERMAL_MARGIN_CHANGED,
++};
++
++/**
++ * struct aos_control - current AOS control block
++ * @profile:        validated label, e.g. "balanced"
++ * @min_freq_khz:   requested cpufreq floor, 0 = no floor
++ * @max_freq_khz:   requested cpufreq ceiling, 0 = no ceiling
++ * @zram_target_mb: requested zram0 size, 0 = leave alone
++ * @thermal_margin_mc: degrees below critical at which to warn, 0 = default
++ *
++ * Frequency values are requests, not guarantees: clients clamp them to
++ * policy->cpuinfo.{min,max}_freq before applying.
++ */
++struct aos_control {
++	char profile[AOS_PROFILE_NAME_MAX + 1];
++	unsigned int min_freq_khz;
++	unsigned int max_freq_khz;
++	unsigned int zram_target_mb;
++	unsigned int thermal_margin_mc;
++};
++
++/**
++ * struct aos_event - payload passed to registered clients
++ * @type:     the field that changed
++ * @control:  full control block (not a delta)
++ */
++struct aos_event {
++	enum aos_event_type type;
++	struct aos_control control;
++};
++
++struct notifier_block;
++
++int aos_register_client(struct notifier_block *nb);
++int aos_unregister_client(struct notifier_block *nb);
++int aos_get_control(struct aos_control *out);
++
++#endif /* _LINUX_AOS_H */
+-- 
+2.43.0
+

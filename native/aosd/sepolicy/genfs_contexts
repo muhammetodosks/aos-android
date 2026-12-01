@@ -1,0 +1,12 @@
+# AOS aosd — genfs contexts.
+#
+# Labels the AOS kernel knobs exposed by patches/kernel (drivers/aos), so they
+# do not share the generic sysfs label. Requires the kernel patch to be present;
+# without it the directory does not exist and the genfscon entry is inert.
+#
+# Verify in a built image with:
+#   ls -Z /sys/kernel/aos
+#   plat_sepolicy_vers / sepolicy-analyze ...
+# Expected: u:object_r:sysfs_aos:s0 for the directory and its attributes.
+
+genfscon sysfs /kernel/aos u:object_r:sysfs_aos:s0

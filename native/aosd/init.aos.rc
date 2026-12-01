@@ -1,0 +1,42 @@
+# AOS aosd init script.
+#
+# Installed as /system/etc/init/init.aos.rc by Soong (init_rc in Android.bp).
+# A device tree that copies it manually must also ship the sepolicy files from
+# native/aosd/sepolicy/ under device/<board>/sepolicy/.
+
+on post-fs-data
+    # Control Center (uid system) writes config.json atomically:
+    #   write /data/system/aos/config.json.tmp, fsync, rename()
+    # aosd only ever reads this file; it never writes user configuration.
+    mkdir /data/system/aos 0770 system system
+
+service aosd /system/bin/aosd --config=/data/system/aos/config.json
+    class core
+    user system
+    group system
+    # Deliberately no capabilities and no supplemental groups: aosd reads /proc
+    # and sysfs, and writes only the nodes granted by sepolicy/aosd.te. If a
+    # node is root-owned (cpufreq on emulator kernels, zram reset), aosd logs
+    # EACCES and keeps running instead of escalating. See README "Privileges".
+    ioprio be 7
+
+# ---------------------------------------------------------------------------
+# Optional write-capable variant for kernels whose cpufreq/zram nodes are not
+# group-writable by "system". Disabled by default; enabling it is an explicit
+# product decision (it trades DAC confinement for working CPU/zRAM controls,
+# and keeps the SELinux domain aosd either way — no permissive mode).
+# ---------------------------------------------------------------------------
+service aosd-root /system/bin/aosd --config=/data/system/aos/config.json
+    class core
+    user root
+    group root system
+    seclabel u:r:aosd:s0
+    disabled
+
+on property:persist.aos.privileged=1
+    stop aosd
+    start aosd-root
+
+on property:persist.aos.privileged=0
+    stop aosd-root
+    start aosd
