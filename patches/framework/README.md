@@ -1,5 +1,9 @@
 # AOS framework patches (frameworks/base)
 
+> **This directory targets AOSP 14 / LineageOS 21.** For the plain AOSP 13
+> (`android-13.0.0_r83`) build use `patches/framework-a13/` instead
+> (see `docs/evidence/port-a13.md`). Do not apply both sets to one tree.
+
 Real, reviewable unified diffs for the AOS framework layer. They add:
 
 1. an AOS power-profile controller wired into `PowerManagerService`,

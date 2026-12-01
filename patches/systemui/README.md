@@ -1,5 +1,9 @@
 # AOS SystemUI patches
 
+> **This directory targets LineageOS 20/21.** For the plain AOSP 13
+> (`android-13.0.0_r83`) build use `patches/systemui-a13/` instead
+> (see `docs/evidence/port-a13.md`). Do not apply both sets to one tree.
+
 Bu dizin AOS'un SystemUI katmanı için **kaynak-düzeyi yamaları** içerir. Yamalar
 gerçek LineageOS/AOSP `frameworks/base` dosyalarına karşı yazılmıştır; bu makinede
 **derlenmemiştir** (7.7 GB RAM ile AOSP derlemesi imkânsız — `docs/CONSTRAINTS.md`).

@@ -1,0 +1,163 @@
+# =============================================================================
+# AOS framework patch 0002/4 - Settings.System AOS keys + PUBLIC_SETTINGS
+# Target branch : android-13.0.0_r83   (AOSP 13, platform/frameworks/base)
+# Apply from    : Android source root (the directory that contains frameworks/)
+#                 git apply -p1 < 0002-settings-aos-keys.patch
+# Dependencies  : none (must be present before 0001/0003 compile)
+# Touches       : 1 file (core/java/android/provider/Settings.java)
+# Build status: NOT COMPILED. Source-level patch only; CI builds it.
+# Ported        : 2026-12-01 by port-eng from patches/framework/0002
+#                 (AOSP 14 / lineage-21). Regenerated from pristine
+#                 android-13.0.0_r83 sources; no fuzz, no fake context.
+#
+# Adds the four AOS keys (aos_power_profile, aos_status_metrics,
+# aos_lock_clock_format, aos_qs_layout) and, importantly, adds all four to
+# Settings.System.PUBLIC_SETTINGS. Without that allowlist entry a normal
+# targetSdk>22 app holding WRITE_SETTINGS still cannot persist the keys; this
+# was a real bug fixed earlier in the AOSP 14 patch set and is carried over.
+# =============================================================================
+
+diff --git a/frameworks/base/core/java/android/provider/Settings.java b/frameworks/base/core/java/android/provider/Settings.java
+index 8d83798..1aecdd7 100644
+--- a/frameworks/base/core/java/android/provider/Settings.java
++++ b/frameworks/base/core/java/android/provider/Settings.java
+@@ -4597,6 +4597,123 @@ public final class Settings {
+          */
+         public static final int SCREEN_BRIGHTNESS_MODE_AUTOMATIC = 1;
+ 
++        // ---------------------------------------------------------------------
++        // AOS settings
++        //
++        // The AOS_* keys below are owned by the AOS framework patches. They are
++        // plain Settings.System keys on purpose: any app holding WRITE_SETTINGS
++        // can change them, and system_server observes the resulting change
++        // notifications.
++        //
++        // WRITE_SETTINGS alone is not sufficient for a non-privileged app with
++        // targetSdk > 22: SettingsProvider rejects mutations of keys that are
++        // absent from PUBLIC_SETTINGS below. The AOS keys are therefore added to
++        // that allowlist so the AOS Control Center can write them. Keep the
++        // value ranges in sync with patches/framework/README.md and the
++        // consumers listed on each key.
++        // ---------------------------------------------------------------------
++
++        /**
++         * AOS: active power profile.
++         *
++         * <p>Consumed by
++         * {@code com.android.server.power.AosPowerProfileController}, which maps
++         * the value to a CPU frequency governor through the AOS helper, and by
++         * the AOS Control Center. The current SystemUI patch set does not read
++         * this key.
++         *
++         * <p>Type: int, one of {@link #AOS_POWER_PROFILE_BALANCED},
++         * {@link #AOS_POWER_PROFILE_PERFORMANCE} or
++         * {@link #AOS_POWER_PROFILE_POWERSAVE}. Invalid values are treated as
++         * {@link #AOS_POWER_PROFILE_BALANCED}.
++         *
++         * @hide
++         */
++        @Readable
++        public static final String AOS_POWER_PROFILE = "aos_power_profile";
++
++        /**
++         * AOS_POWER_PROFILE value: balanced (schedutil, default).
++         * @hide
++         */
++        public static final int AOS_POWER_PROFILE_BALANCED = 0;
++
++        /**
++         * AOS_POWER_PROFILE value: performance (performance governor).
++         * @hide
++         */
++        public static final int AOS_POWER_PROFILE_PERFORMANCE = 1;
++
++        /**
++         * AOS_POWER_PROFILE value: powersave (powersave governor).
++         * @hide
++         */
++        public static final int AOS_POWER_PROFILE_POWERSAVE = 2;
++
++        /**
++         * AOS: bit mask selecting the system metrics shown in the status bar.
++         *
++         * <p>Consumed by the SystemUI status bar patch
++         * ({@code com.android.systemui.aos.AosSettings}). It is a bit mask, not
++         * a single selection: multiple metrics may be enabled at once. Unknown
++         * bits are masked off, and SystemUI shows at most three segments in the
++         * priority order thermal &gt; RAM &gt; CPU frequency &gt; governor.
++         *
++         * <p>Type: int (bit mask), default 0 (no AOS metrics).
++         *
++         * @hide
++         */
++        @Readable
++        public static final String AOS_STATUS_METRICS = "aos_status_metrics";
++
++        /** AOS_STATUS_METRICS bit: CPU frequency. @hide */
++        public static final int AOS_STATUS_METRICS_CPU = 1 << 0;
++
++        /** AOS_STATUS_METRICS bit: RAM usage. @hide */
++        public static final int AOS_STATUS_METRICS_MEMORY = 1 << 1;
++
++        /** AOS_STATUS_METRICS bit: thermal state. @hide */
++        public static final int AOS_STATUS_METRICS_THERMAL = 1 << 2;
++
++        /** AOS_STATUS_METRICS bit: active CPU governor. @hide */
++        public static final int AOS_STATUS_METRICS_GOVERNOR = 1 << 3;
++
++        /**
++         * AOS: clock format used on the lock screen.
++         *
++         * <p>Consumed by the SystemUI lock screen patch
++         * ({@code com.android.systemui.aos.AosSettings}). The value is a
++         * {@link java.text.SimpleDateFormat} pattern, for example {@code "HH:mm"}
++         * for a 24-hour clock or {@code "hh:mm a"} for 12-hour.
++         *
++         * <p>SystemUI validates the value defensively: at most 24 characters,
++         * no control characters, and the pattern must construct a valid
++         * {@code SimpleDateFormat}. An empty, null or invalid value means
++         * "follow the system 12/24-hour setting".
++         *
++         * <p>Type: string.
++         *
++         * @hide
++         */
++        @Readable
++        public static final String AOS_LOCK_CLOCK_FORMAT = "aos_lock_clock_format";
++
++        /**
++         * AOS: Quick Settings layout.
++         *
++         * <p>JSON array describing the user's tile order and visibility, for
++         * example {@code ["wifi","bt","aos_control"]}. The AOS control tile is
++         * {@code "aos_control"}. The current SystemUI patch set does not consume
++         * this key yet; it is reserved so the Control Center and a future QS
++         * layout patch can share one schema. Unknown entries must be skipped.
++         *
++         * <p>Type: string (JSON), empty means "use the AOSP default layout".
++         *
++         * @hide
++         */
++        @Readable
++        public static final String AOS_QS_LAYOUT = "aos_qs_layout";
++
+         /**
+          * Control whether to enable adaptive sleep mode.
+          * @deprecated Use {@link android.provider.Settings.Secure#ADAPTIVE_SLEEP} instead.
+@@ -5584,6 +5701,15 @@ public final class Settings {
+             PUBLIC_SETTINGS.add(SHOW_WEB_SUGGESTIONS);
+             PUBLIC_SETTINGS.add(VIBRATE_WHEN_RINGING);
+             PUBLIC_SETTINGS.add(APPLY_RAMPING_RINGER);
++
++            // AOS keys. SettingsProvider rejects mutations of System settings
++            // that are not listed here for non-privileged callers, even when
++            // they hold WRITE_SETTINGS, so the Control Center needs these
++            // entries to persist its settings.
++            PUBLIC_SETTINGS.add(AOS_POWER_PROFILE);
++            PUBLIC_SETTINGS.add(AOS_STATUS_METRICS);
++            PUBLIC_SETTINGS.add(AOS_LOCK_CLOCK_FORMAT);
++            PUBLIC_SETTINGS.add(AOS_QS_LAYOUT);
+         }
+ 
+         /**

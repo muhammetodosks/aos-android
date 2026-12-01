@@ -1,0 +1,48 @@
+# =============================================================================
+# AOS framework patch 0004/4 - Soong filegroup for AOS framework sources
+# Target branch : android-13.0.0_r83   (AOSP 13, platform/frameworks/base)
+# Apply from    : Android source root (the directory that contains frameworks/)
+#                 git apply -p1 < 0004-services-core-android-bp.patch
+# Dependencies  : none
+# Touches       : 1 file (services/core/Android.bp)
+# Build status: NOT COMPILED. Source-level patch only; CI builds it.
+# Ported        : 2026-12-01 by port-eng from patches/framework/0004
+#                 (AOSP 14 / lineage-21). Regenerated from pristine
+#                 android-13.0.0_r83 sources; no fuzz, no fake context.
+#
+# On AOSP 13 services/core/Android.bp still globs java/**/*.java through
+# services.core-sources, so AosPowerProfileController.java is compiled without
+# this patch. The new, standalone "aos-services-sources" filegroup is NOT wired
+# into a compile target: it only makes the AOS source list explicit/auditable
+# and gives explicit-source trees a ready-made target. Do not add it to
+# services.core-sources (duplicate rule / glob overlap).
+# =============================================================================
+
+diff --git a/frameworks/base/services/core/Android.bp b/frameworks/base/services/core/Android.bp
+index 89c8ca5..bfa5e33 100644
+--- a/frameworks/base/services/core/Android.bp
++++ b/frameworks/base/services/core/Android.bp
+@@ -17,6 +17,23 @@ filegroup {
+     visibility: ["//frameworks/base/services"],
+ }
+ 
++// AOS: canonical list of framework sources added by the AOS patch set.
++//
++// services.core-sources below globs java/**/*.java, so new files under
++// services/core/java are compiled automatically on AOSP/LineageOS 21. This
++// filegroup keeps the AOS source list explicit and auditable, and lets trees
++// that pin sources explicitly (vendor forks, older branches) reference
++// :aos-services-sources instead of relying on the glob. Keep it in sync with
++// patches/framework/README.md.
++filegroup {
++    name: "aos-services-sources",
++    srcs: [
++        "java/com/android/server/power/AosPowerProfileController.java",
++    ],
++    path: "java",
++    visibility: ["//frameworks/base/services"],
++}
++
+ filegroup {
+     name: "services.core-sources",
+     srcs: ["java/**/*.java"],

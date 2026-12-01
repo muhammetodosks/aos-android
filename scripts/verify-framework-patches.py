@@ -153,6 +153,11 @@ def validate_patch(path: Path) -> PatchReport:
             continue
 
         if not in_hunk:
+            # Leading '#' comment blocks are the AOS patch header
+            # (Target branch / Apply from / Build status). git apply ignores
+            # them; the structural checker must too.
+            if line.startswith("#"):
+                continue
             if line.strip():
                 fail(rep, f"line {lineno}: unexpected content outside a hunk: {line!r}")
             continue
@@ -196,7 +201,7 @@ def git_apply_check(patch: Path, tree: Path) -> str | None:
     """Return an error string, or None when git apply --check succeeds."""
     try:
         proc = subprocess.run(
-            ["git", "apply", "--check", "--whitespace=error-all", str(patch)],
+            ["git", "apply", "--check", "--whitespace=error-all", str(patch.resolve())],
             cwd=tree,
             capture_output=True,
             text=True,
@@ -220,7 +225,7 @@ def cumulative_check(patches: list[Path], tree: Path) -> str | None:
         for patch in patches:
             try:
                 proc = subprocess.run(
-                    ["git", "apply", "--whitespace=error-all", str(patch)],
+                    ["git", "apply", "--whitespace=error-all", str(patch.resolve())],
                     cwd=work,
                     capture_output=True,
                     text=True,
