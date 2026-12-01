@@ -1,0 +1,12 @@
+out/
+build/
+.gradle/
+*.apk
+*.img
+*.zip
+*.log
+releases/*.img
+releases/*.zip
+local.properties
+.idea/
+*.iml
