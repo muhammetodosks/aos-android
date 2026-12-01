@@ -99,7 +99,7 @@ if ! "${GRADLE_CMD[@]}" "$TASK" "${LIMIT_ARGS[@]}" "${GRADLE_EXTRA[@]}"; then
 fi
 
 # ---- locate and publish the APK -------------------------------------------
-apk=$(find "$APP_DIR/build/outputs/apk" -type f -name '*.apk' -printf '%T@ %p\n' 2>/dev/null \
+apk=$(find "$APP_DIR" -path '*/build/outputs/apk/*' -type f -name '*.apk' -printf '%T@ %p\n' 2>/dev/null \
         | sort -nr | head -n 1 | cut -d' ' -f2-)
 if [ -z "$apk" ] || [ ! -f "$apk" ]; then
     die "gradle succeeded but no .apk found under $APP_DIR/build/outputs/apk"

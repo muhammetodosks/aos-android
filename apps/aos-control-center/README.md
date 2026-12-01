@@ -55,6 +55,14 @@ cd apps/aos-control-center
 ./gradlew :app:assembleDebug --max-workers=2 --no-daemon --console=plain
 ```
 
+or use the repository-level wrapper, which also publishes the APK to
+`releases/AOS-Control-Center.apk`:
+
+```bash
+scripts/build-app.sh            # incremental
+scripts/build-app.sh --clean    # clean build
+```
+
 Do not run this build while another Gradle/Kotlin build is running on the same
 machine — one JVM build at a time.
 
@@ -124,15 +132,17 @@ $ANDROID_HOME/build-tools/34.0.0/aapt dump badging "$APK" | head
 $ANDROID_HOME/build-tools/34.0.0/apksigner verify --print-certs "$APK"
 ```
 
-Observed on the reference build:
+Observed on the reference build (clean build via `scripts/build-app.sh --clean`,
+then republished with `scripts/build-app.sh`):
 
 ```
-app-debug.apk  2467728 bytes
-sha256 bf9b10bd77bb00fd9ab28638aecbeb84818b86f125331eecc6554486becd1b3e
+releases/AOS-Control-Center.apk  2438095 bytes
+sha256 19b3d4db0c7d0c7d9cf9ce15864f43574e2db26bc0821e7c69542f9db5e08a3c
 package: name='dev.aos.controlcenter' versionCode='1' versionName='0.1.0'
 sdkVersion:'30'
 targetSdkVersion:'34'
 launchable-activity: name='dev.aos.controlcenter.MainActivity'
+apksigner verify: signature OK (Android Debug)
 ```
 
 `dexdump` confirms `Ldev/aos/controlcenter/IAosService;`, the four screen
