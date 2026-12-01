@@ -1,0 +1,10 @@
+[20:16:26] AOS surface check 20261201-201626
+[20:16:26] serial=emulator-5556
+[20:16:27] control-center-package: not installed (tried: com.aos.controlcenter com.aos.controlcenter.debug com.aos.control com.aos.settings)
+[20:16:27] settings-aos-keys: no Settings.System aos_* keys readable
+[20:16:27] kernel-aos-sysfs: /sys/kernel/aos does not exist (no output)
+[20:16:27] CHECK aos-surface: SKIP - AOS build not installed yet: no Control Center package, no AOS_* settings keys, no /sys/kernel/aos
+[20:16:27] MARKERS found: 0/3
+[20:16:27] SURFACE SUMMARY PASS=0 FAIL=0 SKIP=1
+[20:16:27] RESULT: SKIP
+[20:16:27] LOG: /home/mami/.local/share/opencode/worktree/786925/ensemble-steady-orbit-aos-team#ng07uo-qa-eng/tests/results/aos-surface-20261201-201626.log

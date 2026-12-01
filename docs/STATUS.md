@@ -18,6 +18,7 @@ AOS deposu `/mnt/anka/AOS`. Yerelde tam ROM derlenemez (8 GB RAM) →
 | CI | GitHub Actions 16 GB runner | `ci/aos-full-build.yml` |
 | Prebuilt taban | açılıyor (SystemUI pid 740) | `docs/evidence/base-image.md` |
 | Smoke (ATD) | PASS=4 FAIL=0 SKIP=1 | `tests/results/smoke-20261201-201448.log` |
+| AOS yüzey kontrolü (canlı aos_dev) | PASS=2 FAIL=0, 3 işaretten 2'si (3.'sü `/sys/kernel/aos` = stok kernel) | `tests/results/aos-surface-20261201-205321.log` |
 
 ## Sözleşme (tek doğru kaynak)
 | Anahtar | Tip | Değer |
