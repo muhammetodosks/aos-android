@@ -15,12 +15,13 @@ yamaları + CI derlemesi** stratejisi uygulanıyor.
 | Emülatör smoke (ATD) | `tests/results/smoke-20261201-201448.log` — PASS=4 FAIL=0 SKIP=1 |
 | Ortam kontrolü | `scripts/env-check.sh` — 9 PASS / 2 WARN / 0 FAIL |
 | Script sözdizimi | `bash -n` tümü OK |
+| Framework yamaları gerçek AOSP 14'e uygulanıyor | `docs/evidence/framework-patches-apply.md` — 3/3 CLEAN + cumulative OK |
+| `aosd` derleniyor + 144 test geçiyor + gerçek JSON | `docs/evidence/native-aosd.md` |
+| Kernel paketi | `patches/kernel/scripts/selfcheck.sh` — 15/15 PASS |
 
 ## Devam eden
 - `apps/aos-control-center` — APK derlemesi (app-eng)
 - `patches/systemui` — QS tile, durum çubuğu, kilit ekranı (systemui-eng)
-- `patches/framework` — güç profilleri, AOS ayarları, dumpsys (framework-eng)
-- `native/aosd` + `patches/kernel` — daemon, sepolicy, defconfig (native-kernel-eng)
 
 ## Sıradaki adımlar
 1. Ajan çıktılarını merge et, her birini doğrula (script + diff lint).
