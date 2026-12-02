@@ -1,0 +1,19 @@
+// AOS mağaza APK'ları — önceden imzalanmış (PRESIGNED), yeniden imzalanmaz.
+// Aksi halde F-Droid/Aurora kendi güncellemelerini kuramaz.
+android_app_import {
+    name: "F-Droid",
+    apk: "F-Droid.apk",
+    certificate: "PRESIGNED",
+    dex_preopt: {
+        enabled: false,
+    },
+}
+
+android_app_import {
+    name: "AuroraStore",
+    apk: "AuroraStore.apk",
+    certificate: "PRESIGNED",
+    dex_preopt: {
+        enabled: false,
+    },
+}

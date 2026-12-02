@@ -9,6 +9,9 @@ $(call inherit-product, $(SRC_TARGET_DIR)/product/core_64_bit.mk)
 $(call inherit-product, $(SRC_TARGET_DIR)/product/sdk_phone_x86_64.mk)
 $(call inherit-product, $(SRC_TARGET_DIR)/product/languages_full.mk)
 
+# AOS mağaza katmanı (F-Droid + Aurora Store) — APK'lar indirildiyse otomatik girer
+$(call inherit-product-if-exists, vendor/aos/store/aos_store.mk)
+
 PRODUCT_NAME := aos_x86_64
 PRODUCT_DEVICE := aos_x86_64
 PRODUCT_BRAND := AOS
