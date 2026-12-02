@@ -69,7 +69,7 @@ print(r.stdout[-3000:]); print("rc:", r.returncode)
 
 ```python
 import subprocess
-PATCH_URL = "__AOS_PATCH_URL__"   # lead dolduracak
+PATCH_URL = "https://files.catbox.moe/0go0ge.tgz"   # AOS A13 yamaları (29 KB, sha256 3508ca4b…)
 script = f'''
 set -e
 cd /work
