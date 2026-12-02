@@ -22,7 +22,7 @@ on:
   push:
     branches: [master]
     paths:
-      - "ci/aos-full-build.yml"
+      - ".github/workflows/aos-full-build.yml"
       - "patches/**"
       - "scripts/apply-a13-patches.sh"
 
