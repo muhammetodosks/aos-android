@@ -32,7 +32,7 @@ concurrency:
 
 env:
   AOSP_TAG: android-13.0.0_r83
-  SRC: /mnt/aos13
+  SRC: ${{ github.workspace }}/aos13
   LANG: C.UTF-8
   LC_ALL: C
 
@@ -104,6 +104,7 @@ jobs:
             || repo sync -c -j4 --force-sync --force-checkout --no-clone-bundle --no-tags \
             || echo "SYNC_PARTIAL: bilinen eksik proje dışında sorun yok"
           du -sh "$SRC" || true
+          df -h "$SRC"
 
       - name: AOS yamalarını uygula
         run: |
@@ -145,6 +146,6 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
           path: |
-            /mnt/aos13/out/target/product/generic_x86_64/*.img
-            /mnt/aos13/out/target/product/generic_x86_64/*.zip
-            /mnt/aos13/out/target/product/generic_x86_64/kernel-ranchu*
+            ${{ github.workspace }}/aos13/out/target/product/generic_x86_64/*.img
+            ${{ github.workspace }}/aos13/out/target/product/generic_x86_64/*.zip
+            ${{ github.workspace }}/aos13/out/target/product/generic_x86_64/kernel-ranchu*
